@@ -40,9 +40,9 @@ async function getOrCreateConversation(env: Env, userId: string, client: string)
   return id;
 }
 
-async function runChat(env: Env, userId: string, conversationId: string, text: string, provider: Provider, model: string) {
+async function runChat(env: Env, userId: string, conversationId: string, text: string, provider: Provider, model: string, imageDataUrl?: string) {
   const eligible = await listModels(env,provider);
-  if (!eligible.some(item => item.id === model)) {
+  const selected = eligible.find(item => item.id === model);\n  if (!selected) {
     throw new Error("Selected model is not verified as free or is no longer available. Run /models or reload the model list.");
   }
   const memories = await getMemories(env,userId) as any[];
@@ -102,6 +102,19 @@ async function sendModelPage(env: Env, chatId: number|string, userId: string, pr
   if(current<pages-1) navigation.push({text:"Next",callback_data:`page:${provider}:${current+1}`});
   if(navigation.length) keyboard.push(navigation);
   await telegramApi(env,"sendMessage",{chat_id:chatId,text:`Free models for ${provider} (page ${current+1}/${pages}). Select one:`,reply_markup:{inline_keyboard:keyboard}});
+}
+
+async function downloadTelegramImage(env: Env, fileId: string) {
+  const file:any=await telegramApi(env,"getFile",{file_id:fileId});
+  if (Number(file.file_size ?? 0)>8*1024*1024) throw new Error("Image is larger than the 8 MB processing limit.");
+  const download=await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${file.file_path}`);
+  if (!download.ok) throw new Error(`Telegram image download failed: HTTP ${download.status}`);
+  const bytes=new Uint8Array(await download.arrayBuffer());
+  if (bytes.byteLength>8*1024*1024) throw new Error("Image is larger than the 8 MB processing limit.");
+  let binary="";
+  for(let i=0;i<bytes.length;i+=0x8000) binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+  const base64=btoa(binary);
+  return `data:image/jpeg;base64,${base64}`;
 }
 
 async function telegram(request: Request, env: Env) {
@@ -164,8 +177,8 @@ async function telegram(request: Request, env: Env) {
   const send=async (value:string,keyboard?:unknown)=>telegramApi(env,"sendMessage",{
     chat_id:chatId,text:value,...(keyboard?{reply_markup:keyboard}:{})
   });
-  if (!text) {
-    if (msg.photo || msg.video || msg.document) await send("Media upload support is being added. Text chat works now.");
+  if (!text && !msg.photo) {
+    if (msg.video || msg.document || msg.audio || msg.voice) await send("Video, audio, and document understanding are still being built.");
     return response({ok:true});
   }
   if (text==="/start" || text==="/help") {
@@ -228,7 +241,7 @@ async function telegram(request: Request, env: Env) {
   await telegramApi(env,"sendChatAction",{chat_id:chatId,action:"typing"});
   try {
     const conversationId=await getOrCreateConversation(env,userId,"telegram");
-    const answer=await runChat(env,userId,conversationId,text,setting.provider,setting.model);
+    let imageDataUrl: string | undefined;\n    if (Array.isArray(msg.photo) && msg.photo.length) {\n      const largest=msg.photo[msg.photo.length-1];\n      imageDataUrl=await downloadTelegramImage(env,String(largest.file_id));\n    }\n    const prompt=text || "Please describe this image.";\n    const answer=await runChat(env,userId,conversationId,prompt,setting.provider,setting.model,imageDataUrl);
     await send(answer || "The model returned an empty response.");
   } catch(error) {
     await send(`AI request failed. Provider: ${setting.provider}. Model: ${setting.model}. Error: ${error instanceof Error?error.message:"unknown"}`);
