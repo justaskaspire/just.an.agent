@@ -1,5 +1,5 @@
 import type { Env, Provider, ChatMessage } from "./types";
-import { addMemory, deleteMemory, ensureUser, getMemories, loadHistory, saveMessage } from "./memory";
+import { addMemory, deleteMemory, ensureUser, getMemories, loadHistory, saveMessage, updateMemory } from "./memory";
 import { generate, listModels } from "./providers";
 
 const providers: Provider[] = ["openrouter", "cohere", "groq", "cloudflare", "gemini"];
@@ -216,6 +216,27 @@ export default {
         const provider=url.searchParams.get("provider") as Provider;
         if (!validProvider(provider)) return response({error:"Unknown provider"},400);
         return response({models:await listModels(env,provider)});
+      }
+      if (url.pathname==="/api/memory" && ["GET","POST","PATCH","DELETE"].includes(request.method)) {
+        if (!authorized(request,env)) return response({error:"Unauthorized"},401);
+        const body = request.method==="GET" ? Object.fromEntries(url.searchParams) : await readJson(request);
+        const userId=String(body.userId ?? "").slice(0,128);
+        if (!userId) return response({error:"userId is required"},400);
+        await ensureUser(env,userId);
+        if (request.method==="GET") return response({memories:await getMemories(env,userId)});
+        if (request.method==="POST") {
+          const content=String(body.content ?? "").trim();
+          if (!content) return response({error:"content is required"},400);
+          return response({id:await addMemory(env,userId,content,String(body.category ?? "general"))},201);
+        }
+        const id=String(body.id ?? "");
+        if (request.method==="PATCH") {
+          const content=String(body.content ?? "").trim();
+          if (!id || !content) return response({error:"id and content are required"},400);
+          return response({updated:await updateMemory(env,userId,id,content)});
+        }
+        if (!id) return response({error:"id is required"},400);
+        return response({deleted:await deleteMemory(env,userId,id)});
       }
       if (url.pathname==="/api/chat" && request.method==="POST") return handleChat(request,env);
       if (url.pathname==="/telegram/webhook" && request.method==="POST") return telegram(request,env);
