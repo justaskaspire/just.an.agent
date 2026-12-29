@@ -24,6 +24,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -33,6 +34,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private data class ChatLine(val role: String, val text: String)
+private data class SavedChat(val id: String, val title: String, val lines: List<ChatLine>)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,7 +45,8 @@ fun AgentScreen(context: Context) {
     var userId by remember { mutableStateOf(prefs.getString("user", "android-user") ?: "android-user") }
     var provider by remember { mutableStateOf(prefs.getString("provider", "openrouter") ?: "openrouter") }
     var model by remember { mutableStateOf(prefs.getString("model", "") ?: "") }
-    var conversationId by remember { mutableStateOf(prefs.getString("conversationId", null)) }
+    var conversationId by remember { mutableStateOf(prefs.getString("conversationId", null) ?: UUID.randomUUID().toString()) }
+    var historyMenu by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
     var selectedDocument by remember { mutableStateOf<Uri?>(null) }
@@ -54,27 +57,54 @@ fun AgentScreen(context: Context) {
     var modelMenu by remember { mutableStateOf(false) }
     var providerMenu by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf(listOf<Pair<String,String>>()) }
-    val chat = remember {
-        mutableStateListOf<ChatLine>().apply {
-            val saved = runCatching { JSONArray(prefs.getString("chatTranscript", "[]")) }.getOrNull()
-            if (saved != null) {
-                for (i in 0 until saved.length()) {
-                    val row = saved.optJSONObject(i) ?: continue
-                    val role = row.optString("role")
-                    val text = row.optString("text")
-                    if (role.isNotBlank() && text.isNotBlank()) add(ChatLine(role, text))
-                }
+    fun parseLines(array: JSONArray): List<ChatLine> {
+        val result = mutableListOf<ChatLine>()
+        for (i in 0 until array.length()) {
+            val row = array.optJSONObject(i) ?: continue
+            val role = row.optString("role")
+            val text = row.optString("text")
+            if (role.isNotBlank() && text.isNotBlank()) result.add(ChatLine(role, text))
+        }
+        return result
+    }
+    val savedChats = remember {
+        mutableStateListOf<SavedChat>().apply {
+            val raw = runCatching { JSONArray(prefs.getString("savedConversations", "[]")) }.getOrNull()
+            if (raw != null) for (i in 0 until raw.length()) {
+                val row = raw.optJSONObject(i) ?: continue
+                val id = row.optString("id")
+                if (id.isNotBlank()) add(SavedChat(id, row.optString("title", "Chat"), parseLines(row.optJSONArray("lines") ?: JSONArray())))
+            }
+            if (isEmpty()) {
+                val legacy = parseLines(runCatching { JSONArray(prefs.getString("chatTranscript", "[]")) }.getOrDefault(JSONArray()))
+                if (legacy.isNotEmpty()) add(SavedChat(conversationId, legacy.firstOrNull { it.role == "you" }?.text?.take(36) ?: "Previous chat", legacy))
             }
         }
     }
-    LaunchedEffect(chat.size, conversationId) {
-        val saved = JSONArray()
-        chat.forEach { line ->
-            saved.put(JSONObject().put("role", line.role).put("text", line.text))
+    val chat = remember {
+        mutableStateListOf<ChatLine>().apply {
+            savedChats.firstOrNull { it.id == conversationId }?.lines?.let { addAll(it) }
         }
-        prefs.edit().putString("chatTranscript", saved.toString())
-            .putString("conversationId", conversationId).apply()
     }
+    fun persistChats() {
+        val all = JSONArray()
+        savedChats.forEach { saved ->
+            val lines = JSONArray()
+            saved.lines.forEach { line -> lines.put(JSONObject().put("role", line.role).put("text", line.text)) }
+            all.put(JSONObject().put("id", saved.id).put("title", saved.title).put("lines", lines))
+        }
+        prefs.edit().putString("savedConversations", all.toString())
+            .putString("conversationId", conversationId).remove("chatTranscript").apply()
+    }
+    fun saveCurrentChat() {
+        if (chat.isEmpty()) return
+        val title = chat.firstOrNull { it.role == "you" }?.text?.take(36)?.ifBlank { "New chat" } ?: "New chat"
+        val index = savedChats.indexOfFirst { it.id == conversationId }
+        val entry = SavedChat(conversationId, title, chat.toList())
+        if (index >= 0) savedChats[index] = entry else savedChats.add(0, entry)
+        persistChats()
+    }
+    LaunchedEffect(chat.size, conversationId) { saveCurrentChat() }
     val scope = rememberCoroutineScope()
     val client = remember { OkHttpClient() }
     val providers = listOf("openrouter", "cohere", "groq", "cloudflare", "gemini")
@@ -171,14 +201,32 @@ fun AgentScreen(context: Context) {
                 item { Text(status, style = MaterialTheme.typography.bodySmall) }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Chat history saved on this device", style = MaterialTheme.typography.labelMedium)
-                        TextButton(onClick = {
+                        Button(onClick = {
+                            saveCurrentChat()
                             chat.clear()
-                            conversationId = null
-                            prefs.edit().remove("chatTranscript").remove("conversationId").apply()
-                            status = "Local chat cleared."
-                        }, enabled = !busy && chat.isNotEmpty()) { Text("Clear chat") }
+                            conversationId = UUID.randomUUID().toString()
+                            status = "New conversation started. Previous chats are saved."
+                        }, enabled = !busy) { Text("New chat") }
+                        Box {
+                            OutlinedButton(onClick = { historyMenu = true }, enabled = !busy) { Text("History (${savedChats.size})") }
+                            DropdownMenu(expanded = historyMenu, onDismissRequest = { historyMenu = false }) {
+                                savedChats.toList().forEach { saved ->
+                                    DropdownMenuItem(
+                                        text = { Text(saved.title.ifBlank { "Chat" }, maxLines = 1) },
+                                        onClick = {
+                                            saveCurrentChat()
+                                            chat.clear()
+                                            conversationId = saved.id
+                                            chat.addAll(saved.lines)
+                                            historyMenu = false
+                                            status = "Opened saved conversation."
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
+                    Text("Conversations are saved on this device and remain readable offline.", style = MaterialTheme.typography.labelSmall)
                 }
                 item { Text("Permanent memory", style = MaterialTheme.typography.titleMedium) }
                 item {
