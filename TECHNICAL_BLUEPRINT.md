@@ -61,14 +61,16 @@ Android APK ──────┘            │
 - `/save <text>`, add a durable memory
 - `/edit <id> | <text>`, edit a memory
 - `/forget <id>`, delete a memory
-- `/new`, create a new conversation
+- `/history`, browse and resume recent conversations\n- `/new`, create a new conversation
 
 ## Memory behavior
 - D1 is the source of truth. Memory does not live only in process RAM.
 - Messages and memories survive Worker restarts.
 - The 10 most recently active conversations retain full cloud transcripts. Older conversations are compacted into durable summaries, then their full cloud message rows are deleted only after summary persistence succeeds.
 - The model receives the latest 20 messages from the active conversation plus that conversation's archived summary when present.
-- Android history sync downloads full messages for the 10 most recent chats and summaries for older chats. All conversation titles remain visible. Existing local offline transcripts are preserved.
+- Android history sync paginates the full conversation list. The 10 most recently active conversations with cloud messages are fetched in full. Older conversations show their compact saved summary. Existing local offline transcripts are preserved and merged with new remote messages without exact duplicates.
+- Archived conversations are still resumable. Their summary is injected into model context before new messages. If a resumed conversation is archived again, the new messages are summarized together with the previous summary.
+- Archival is bounded to one conversation per chat request. Failed summarization or an empty summary never deletes message rows.
 - The model receives up to 20 recent saved memories as context.
 - Telegram account ID format is `tg:<telegram-user-id>`. Enter the same value in Android to share memory and conversation identity.
 - Current memory saving is explicit. Automatic memory extraction and semantic retrieval are future work.
@@ -82,7 +84,9 @@ Current screen supports:
 - Model selection
 - Text chat
 - Conversation ID reuse
-- Permanent memory list and save controls, backed by the shared D1 account ID
+- Permanent memory list, add, edit, and delete controls, backed by the shared D1 account ID
+- Offline chat history with paginated cloud sync after chat activity and foreground refresh every two minutes
+- Distinct rendering for archived context summaries
 
 Pending:
 - Secure per-user sign-in and account linking
@@ -117,10 +121,10 @@ No deployment or merge to `main` is performed by CI.
 
 ## Conversation synchronization API
 
-- `GET /api/conversations?userId=<id>` returns up to 200 conversations owned by that account, ordered by latest activity.
+- `GET /api/conversations?userId=<id>&limit=<n>&offset=<n>` returns a page of conversations owned by that account, ordered by latest activity. Android follows all pages.
 - `POST /api/conversations` accepts `userId`, optional `id`, and optional `client`. It creates or safely reuses a conversation ID owned by the same account.
-- `GET /api/conversations/<id>/messages?userId=<id>` returns up to 1,000 messages after verifying conversation ownership.
-- All three endpoints require the existing bearer authorization. Android still needs UI-level background sync and conflict handling before Telegram and Android history appears automatically in both clients.
+- `GET /api/conversations/<id>/messages?userId=<id>` returns up to 1,000 messages plus the archived summary and archive timestamp after verifying conversation ownership.
+- All conversation endpoints require the existing bearer authorization. Android sync runs after chat activity and polls while the app is in the foreground. Telegram and Android share the same D1 conversation records when configured with the same `tg:<telegram-user-id>` account ID. Sync is not a background service when Android is closed.
 
 
 ## Tiered conversation memory
@@ -131,3 +135,12 @@ No deployment or merge to `main` is performed by CI.
 - Older conversations remain listed. Android sync imports their compact summary instead of requesting a full transcript.
 - Local Android copies are not deleted by cloud archival and remain readable offline.
 - Summaries preserve goals, preferences, constraints, decisions, and unfinished work. They are separate from explicit permanent memories.
+
+
+## Verification and migration status
+
+- GitHub Actions checks the backend TypeScript and builds the Android debug APK.
+- CI also runs SQLite regression tests against every migration, including migration 0004. The tests verify new columns, index creation, preservation of existing conversations, and summary updates.
+- Migration 0004 passed a local SQLite schema execution check.
+- Remote D1 application is still blocked: `backend/wrangler.toml` contains a placeholder database UUID, and the connected Cloudflare account currently has no database named `just-an-agent-memory`. Do not apply the migration to an unrelated database.
+- The latest completed CI run must be checked against the current branch head before claiming the complete build passes.
