@@ -89,7 +89,7 @@ Pending:
 - Better message rendering and streaming
 
 ## Media plan
-- Images: pass supported image payloads to vision-capable models.
+- Images: Telegram photo uploads and Android image-picker uploads pass supported image payloads to vision-capable OpenRouter or Gemini models. Media is capped at 8 MB and raw image bytes are not stored in D1.
 - Videos: inspect metadata and sample frames. Send frames to models that accept image input. Add audio transcription only through an eligible free provider.
 - Documents: extract text within strict size and page limits.
 - Never claim a model supports a modality unless its model metadata or explicit provider capability confirms it.
