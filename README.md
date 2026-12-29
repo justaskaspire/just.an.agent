@@ -59,7 +59,7 @@ Text chat, provider/model selection, persistent conversations, and memory create
 2. From `backend/`, run `npm install`.
 3. Create a Cloudflare D1 database named `just-an-agent-memory`.
 4. Replace the placeholder D1 database ID in `backend/wrangler.toml` with the UUID of this database.
-5. From `backend/`, apply migrations with `npx wrangler d1 migrations apply just-an-agent-memory --remote`. Migration 0004 is covered by SQLite regression tests in CI. The remote migration is not applied until the real database ID is configured.
+5. From `backend/`, apply migrations with `npx wrangler d1 migrations apply just-an-agent-memory --remote`. Migration 0004 is covered by SQLite regression tests in CI. The D1 database `just-an-agent-memory` has been created and migrations 0001 through 0004 have been applied and verified remotely.
 6. Configure Worker secrets:
    - `TELEGRAM_BOT_TOKEN`
    - `TELEGRAM_WEBHOOK_SECRET`
