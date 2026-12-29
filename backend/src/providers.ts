@@ -14,13 +14,24 @@ const providerKey = (env: Env, provider: Provider): string | undefined => ({
 export async function listModels(env: Env, provider: Provider): Promise<ModelInfo[]> {
   const key = providerKey(env, provider);
   if (!key) return [];
-  let allowlist: string[] = [];
-  try { allowlist = JSON.parse(env.FREE_MODEL_ALLOWLIST ?? "{}")[provider] ?? []; } catch { allowlist = []; }
+  // Groq's official Free-plan rate-limit table lists these model IDs.
+  // Cohere stays fail-closed until the owner explicitly allowlists a model
+  // confirmed usable with their free Trial key.
+  const defaultFreeModels: Partial<Record<Provider, string[]>> = {
+    groq: ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]
+  };
+  let allowlist: string[] = defaultFreeModels[provider] ?? [];
+  try {
+    const configured = JSON.parse(env.FREE_MODEL_ALLOWLIST ?? "{}");
+    if (Array.isArray(configured[provider])) allowlist = configured[provider];
+  } catch {
+    // Keep built-in Groq IDs; other providers remain fail-closed.
+  }
   let url = "";
   let headers: Record<string, string> = { Authorization: `Bearer ${key}` };
   if (provider === "openrouter") url = "https://openrouter.ai/api/v1/models";
   if (provider === "groq") url = "https://api.groq.com/openai/v1/models";
-  if (provider === "cohere") url = "https://api.cohere.com/v1/models";
+  if (provider === "cohere") url = "https://api.cohere.com/v1/models?endpoint=chat&page_size=1000";
   if (provider === "gemini") {
     url = `https://generativelanguage.googleapis.com/v1beta/models?key=${key}`;
     headers = {};
@@ -36,7 +47,7 @@ export async function listModels(env: Env, provider: Provider): Promise<ModelInf
     provider === "cloudflare" ? body.result ?? [] :
     provider === "cohere" ? body.models ?? body.data ?? [] : body.data ?? [];
   return rows.map((m: any) => {
-    const rawId = String(m.id ?? m.name ?? "");
+    const rawId = String(provider === "cohere" ? (m.name ?? m.id ?? "") : (m.id ?? m.name ?? ""));
     const id = provider === "gemini" ? rawId.replace(/^models\//, "") : rawId;
     const pricing = m.pricing;
     const openRouterZero = provider === "openrouter" &&
@@ -92,17 +103,18 @@ export async function generate(env: Env, provider: Provider, model: string, mess
 
   if (provider === "cohere") {
     if (messages.some(m => Array.isArray(m.content))) throw new Error("Cohere image input is not enabled for this adapter yet");
-    const history = messages.filter((m, i) => m.role !== "system" && i < messages.length - 1).map(m => ({
-      role: m.role === "assistant" ? "CHATBOT" : "USER", message: String(m.content)
+    // Cohere v2 expects a messages array with lowercase roles.
+    // The old message/chat_history/preamble payload belongs to API v1.
+    const cohereMessages = messages.map(m => ({
+      role: m.role,
+      content: String(m.content)
     }));
-    const last = String([...messages].reverse().find(m => m.role === "user")?.content ?? "");
-    const system = messages.find(m => m.role === "system")?.content;
     const r = await fetch("https://api.cohere.com/v2/chat", {
       method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model, message: last, chat_history: history, ...(system ? { preamble: system } : {}) })
+      body: JSON.stringify({ model, messages: cohereMessages })
     });
     const data: any = await r.json();
-    if (!r.ok) throw new Error(`cohere HTTP ${r.status}: ${data.message ?? "request failed"}`);
+    if (!r.ok) throw new Error(`cohere HTTP ${r.status}: ${data.message ?? data.error?.message ?? "request failed"}`);
     return String(data.message?.content?.map((p: any) => p.text ?? "").join("") ?? "");
   }
 
