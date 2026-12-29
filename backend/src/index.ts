@@ -220,7 +220,20 @@ async function telegram(request: Request, env: Env) {
     await ensureUser(env,userId,from);
     await telegramApi(env,"answerCallbackQuery",{callback_query_id:callback.id});
     if (!chatId) return response({ok:true});
-    if (data.startsWith("page:")) {
+    if (data.startsWith("chat:")) {
+      const conversationId=data.slice(5);
+      const owned=await env.DB.prepare("SELECT id FROM conversations WHERE id=? AND user_id=?")
+        .bind(conversationId,userId).first();
+      if (owned) {
+        await env.DB.prepare(`INSERT INTO active_conversations (user_id,client,conversation_id)
+          VALUES (?,?,?) ON CONFLICT(user_id,client) DO UPDATE SET
+          conversation_id=excluded.conversation_id,updated_at=CURRENT_TIMESTAMP`)
+          .bind(userId,"telegram",conversationId).run();
+        await telegramApi(env,"sendMessage",{chat_id:chatId,text:"Conversation restored. Send your next message to continue with its saved context."});
+      } else {
+        await telegramApi(env,"sendMessage",{chat_id:chatId,text:"That conversation is no longer available."});
+      }
+    } else if (data.startsWith("page:")) {
       const parts=data.split(":");
       const provider=parts[1];
       const page=Number(parts[2]);
@@ -285,7 +298,7 @@ async function telegram(request: Request, env: Env) {
   }
   if (!text && !msg.photo && !documentText) return response({ok:true});
   if (text==="/start" || text==="/help") {
-    await send("Welcome to just.an.agent.\n\n/models, choose a free model\n/model, show selected model\n/id, show shared account ID\n/memory, list saved memories\n/save <text>, save permanent memory\n/forget <id>, delete memory\n/edit <id> | <text>, edit memory\n/new, start a new conversation");
+    await send("Welcome to just.an.agent.\n\n/models, choose a free model\n/model, show selected model\n/id, show shared account ID\n/memory, list saved memories\n/save <text>, save permanent memory\n/forget <id>, delete memory\n/edit <id> | <text>, edit memory\n/history, browse and resume saved conversations\n/new, start a new conversation");
     return response({ok:true});
   }
   if (text==="/models") {
@@ -324,6 +337,25 @@ async function telegram(request: Request, env: Env) {
       const id=input.slice(0,split).trim(), content=input.slice(split+1).trim();
       await send(id && content && await updateMemory(env,userId,id,content) ? "Memory updated." : "Memory not found or new text is empty.");
     }
+    return response({ok:true});
+  }
+  if (text==="/history") {
+    const rows=await env.DB.prepare(`
+      SELECT c.id,
+        COALESCE(c.title,
+          (SELECT substr(m.content,1,48) FROM messages m WHERE m.conversation_id=c.id AND m.role='user' ORDER BY m.created_at ASC LIMIT 1),
+          CASE WHEN c.summary IS NOT NULL THEN substr(c.summary,1,48) ELSE 'Conversation' END
+        ) AS title,
+        c.updated_at,c.summary
+      FROM conversations c
+      WHERE c.user_id=?
+      ORDER BY c.updated_at DESC,c.id ASC
+      LIMIT 10
+    `).bind(userId).all<{id:string;title:string;updated_at:string;summary:string|null}>();
+    if (!rows.results.length) await send("No saved conversations yet.");
+    else await send("Your recent conversations. Select one to resume:",{
+      inline_keyboard:rows.results.map(row=>[{text:String(row.title ?? "Conversation").slice(0,55),callback_data:`chat:${row.id}` }])
+    });
     return response({ok:true});
   }
   if (text==="/new") {
