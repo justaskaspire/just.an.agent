@@ -76,6 +76,15 @@ Text chat, provider/model selection, persistent conversations, and memory create
 
 For local development, use `npm run dev`. Never commit API keys.
 
+### Cloudflare deployment workflow
+The repository includes a manual GitHub Actions workflow at `.github/workflows/deploy-worker.yml`. Before running it, add these GitHub Actions repository secrets under Settings → Secrets and variables → Actions:
+- `CLOUDFLARE_API_TOKEN`, a Cloudflare API token with permission to edit Workers scripts and read the account.
+- `TELEGRAM_BOT_TOKEN`, the same bot token configured on the Worker.
+- `TELEGRAM_WEBHOOK_SECRET`, the same webhook secret configured on the Worker.
+
+Then open Actions → Deploy Cloudflare Worker → Run workflow. The workflow typechecks and deploys the Worker, checks its health endpoint, and registers the Telegram webhook at `https://just-an-agent.justaskaspire.workers.dev/telegram/webhook`. The `workers.dev` route is enabled for this Worker. The deploy command uses `--keep-vars` so dashboard-managed variables and secrets, including `OWNER_TELEGRAM_ID`, remain in place.
+
+
 ## Android build
 Open the `android/` directory in Android Studio, or use the GitHub Actions workflow. The workflow builds a debug APK and uploads it as an artifact.
 
