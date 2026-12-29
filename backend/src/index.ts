@@ -189,10 +189,11 @@ async function telegram(request: Request, env: Env) {
   const send=async (value:string,keyboard?:unknown)=>telegramApi(env,"sendMessage",{
     chat_id:chatId,text:value,...(keyboard?{reply_markup:keyboard}:{})
   });
-  if (!text && !msg.photo) {
-    if (msg.video || msg.document || msg.audio || msg.voice) await send("Video, audio, and document understanding are still being built.");
+  if (msg.video || msg.document || msg.audio || msg.voice) {
+    await send("Video, audio, and document understanding are still being built.");
     return response({ok:true});
   }
+  if (!text && !msg.photo) return response({ok:true});
   if (text==="/start" || text==="/help") {
     await send("Welcome to just.an.agent.\n\n/models, choose a free model\n/model, show selected model\n/id, show shared account ID\n/memory, list saved memories\n/save <text>, save permanent memory\n/forget <id>, delete memory\n/edit <id> | <text>, edit memory\n/new, start a new conversation");
     return response({ok:true});
