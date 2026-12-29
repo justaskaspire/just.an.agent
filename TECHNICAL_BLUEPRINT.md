@@ -143,3 +143,16 @@ No deployment or merge to `main` is performed by CI.
 - Migration 0004 passed a local SQLite schema execution check.
 - Remote D1 database `just-an-agent-memory` is created in the EEUR region. Migrations 0001 through 0004 are recorded in `d1_migrations`; the `summary` and `archived_at` columns and `idx_conversations_user_updated` index were verified on the remote database. The UUID is configured in `backend/wrangler.toml`.
 - The latest completed CI run must be checked against the current branch head before claiming the complete build passes.
+
+
+## Private single-owner authentication
+
+- The deployment is restricted to one owner, configured with the Worker variable `OWNER_TELEGRAM_ID` (numeric Telegram ID, without the `tg:` prefix).
+- Telegram messages and inline callbacks from other Telegram accounts are ignored.
+- Android requests a six-digit one-time code through `POST /api/auth/request-code`. The code is delivered to the owner through the Telegram bot, expires after five minutes, and is limited to five verification attempts.
+- `POST /api/auth/verify-code` consumes the code and issues a random 30-day session token. Only its SHA-256 hash is stored in D1.
+- Authenticated API requests validate the session against D1 and restrict every user-scoped operation to `tg:<OWNER_TELEGRAM_ID>`.
+- `POST /api/auth/logout` revokes the current session. Android sign-out calls this endpoint before clearing its local token.
+- Migration 0005 creates the one-time-code and session tables. It must be applied to remote D1 before deploying this backend.
+- The APK contains no provider API keys or shared backend authentication secret.
+- This implementation is intended for one personal account, not public registration or multi-user access.
