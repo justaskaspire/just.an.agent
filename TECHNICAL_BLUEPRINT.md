@@ -1,0 +1,112 @@
+# Technical Blueprint
+
+## Product goal
+Build one lightweight AI chat product with two clients:
+- Telegram bot
+- Native Android APK
+
+Both clients use the same Cloudflare Worker API and persistent D1 database. No PWA.
+
+## Supported providers
+- OpenRouter
+- Cohere
+- Groq
+- Cloudflare Workers AI
+- Google Gemini
+
+Provider credentials stay in Worker secrets. Clients never receive provider keys.
+
+## Free-only policy
+1. OpenRouter models qualify when provider metadata reports zero prompt and completion prices, or the ID ends in `:free`.
+2. Cohere, Groq, Cloudflare, and Gemini models require exact IDs in `FREE_MODEL_ALLOWLIST`.
+3. The backend checks eligibility again before every generation.
+4. There is no paid fallback.
+5. If eligibility cannot be verified, the model is hidden or the request is rejected.
+
+Provider quotas still apply. A free API tier is not unlimited.
+
+## Architecture
+
+```text
+Telegram Bot ─────┐
+                  ├── Cloudflare Worker API ── Provider adapters
+Android APK ──────┘            │
+                               └── Cloudflare D1
+                                   ├── users
+                                   ├── conversations
+                                   ├── messages
+                                   ├── memories
+                                   ├── user_settings
+                                   ├── model_choices
+                                   └── active_conversations
+```
+
+## Backend routes
+- `GET /health`
+- `GET /api/providers`
+- `GET /api/models?provider=<provider>`, authenticated
+- `POST /api/chat`, authenticated
+- `GET /api/memory?userId=<id>`, authenticated
+- `POST /api/memory`, authenticated
+- `PATCH /api/memory`, authenticated
+- `DELETE /api/memory`, authenticated
+- `POST /telegram/webhook`, Telegram webhook secret required
+
+## Telegram commands
+- `/start`, `/help`
+- `/models`, browse providers and paginated free models
+- `/model`, show selected model
+- `/id`, show the account ID used to share memory with Android
+- `/memory`, list durable memories
+- `/save <text>`, add a durable memory
+- `/edit <id> | <text>`, edit a memory
+- `/forget <id>`, delete a memory
+- `/new`, create a new conversation
+
+## Memory behavior
+- D1 is the source of truth. Memory does not live only in process RAM.
+- Messages and memories survive Worker restarts.
+- The database retains full conversation messages. The model receives the latest 20 messages from the active conversation.
+- The model receives up to 20 recent saved memories as context.
+- Telegram account ID format is `tg:<telegram-user-id>`. Enter the same value in Android to share memory and conversation identity.
+- Current memory saving is explicit. Automatic memory extraction and semantic retrieval are future work.
+
+## Android behavior
+Current screen supports:
+- Backend URL and bearer token configuration
+- Account ID configuration
+- Provider selection
+- Dynamic free-model loading
+- Model selection
+- Text chat
+- Conversation ID reuse
+
+Pending:
+- Secure per-user sign-in and account linking
+- Memory manager UI
+- Image, video, audio, and document uploads
+- Chat history browser
+- Better message rendering and streaming
+
+## Media plan
+- Images: pass supported image payloads to vision-capable models.
+- Videos: inspect metadata and sample frames. Send frames to models that accept image input. Add audio transcription only through an eligible free provider.
+- Documents: extract text within strict size and page limits.
+- Never claim a model supports a modality unless its model metadata or explicit provider capability confirms it.
+- Reject oversized media before downloading or processing.
+
+## Security work before public release
+- Replace the shared Android bearer secret with per-user credentials.
+- Add Telegram user allowlisting or explicit multi-user policy.
+- Add rate limits and request-size limits.
+- Validate conversation ownership on every request.
+- Keep provider keys and Telegram bot token in Worker secrets.
+- Add abuse controls for free-tier quota protection.
+
+## Build and verification
+GitHub Actions runs:
+- Backend TypeScript typecheck
+- Android debug APK build
+- APK artifact upload
+
+No deployment or merge to `main` is performed by CI.
