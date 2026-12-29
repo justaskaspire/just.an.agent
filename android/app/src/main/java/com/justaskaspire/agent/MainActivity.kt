@@ -1,5 +1,6 @@
 package com.justaskaspire.agent
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -10,25 +11,62 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { AgentScreen() }
+        setContent { AgentScreen(this) }
     }
 }
 
+private data class ChatLine(val role: String, val text: String)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AgentScreen() {
-    var apiUrl by remember { mutableStateOf("") }
-    var authToken by remember { mutableStateOf("") }
-    var userId by remember { mutableStateOf("android-user") }
+fun AgentScreen(context: Context) {
+    val prefs = remember { context.getSharedPreferences("agent", Context.MODE_PRIVATE) }
+    var apiUrl by remember { mutableStateOf(prefs.getString("url", "") ?: "") }
+    var authToken by remember { mutableStateOf(prefs.getString("token", "") ?: "") }
+    var userId by remember { mutableStateOf(prefs.getString("user", "android-user") ?: "android-user") }
+    var provider by remember { mutableStateOf(prefs.getString("provider", "openrouter") ?: "openrouter") }
+    var model by remember { mutableStateOf(prefs.getString("model", "") ?: "") }
+    var conversationId by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf("") }
-    var provider by remember { mutableStateOf("openrouter") }
-    var model by remember { mutableStateOf("") }
-    var answer by remember { mutableStateOf("Set your backend URL and access token to connect.") }
+    var status by remember { mutableStateOf("Connect to your backend.") }
     var busy by remember { mutableStateOf(false) }
+    var modelMenu by remember { mutableStateOf(false) }
+    var providerMenu by remember { mutableStateOf(false) }
+    var models by remember { mutableStateOf(listOf<Pair<String,String>>()) }
+    val chat = remember { mutableStateListOf<ChatLine>() }
+    val scope = rememberCoroutineScope()
+    val client = remember { OkHttpClient() }
     val providers = listOf("openrouter", "cohere", "groq", "cloudflare", "gemini")
+
+    fun saveSettings() {
+        prefs.edit().putString("url", apiUrl.trim().trimEnd('/'))
+            .putString("token", authToken).putString("user", userId)
+            .putString("provider", provider).putString("model", model).apply()
+    }
+
+    suspend fun request(path: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
+        val base = apiUrl.trim().trimEnd('/')
+        require(base.startsWith("https://")) { "Backend URL must use HTTPS." }
+        val builder = Request.Builder().url(base + path).header("Authorization", "Bearer $authToken")
+        if (body != null) builder.post(body.toString().toRequestBody("application/json".toMediaType()))
+        val response = client.newCall(builder.build()).execute()
+        val raw = response.body?.string().orEmpty()
+        if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}: ${runCatching { JSONObject(raw).optString("error") }.getOrDefault(raw)}")
+        JSONObject(raw)
+    }
 
     MaterialTheme {
         Scaffold(topBar = { TopAppBar(title = { Text("just.an.agent") }) }) { padding ->
@@ -36,20 +74,104 @@ fun AgentScreen() {
                 modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                item { OutlinedTextField(apiUrl, { apiUrl = it }, label = { Text("Backend URL") }, modifier = Modifier.fillMaxWidth()) }
-                item { OutlinedTextField(authToken, { authToken = it }, label = { Text("Access token") }, modifier = Modifier.fillMaxWidth()) }
-                item { OutlinedTextField(userId, { userId = it }, label = { Text("Account ID") }, modifier = Modifier.fillMaxWidth()) }
-                item { Text("Provider") }
+                item { OutlinedTextField(apiUrl, { apiUrl = it }, label = { Text("Backend HTTPS URL") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
+                item { OutlinedTextField(authToken, { authToken = it }, label = { Text("Access token") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
+                item { OutlinedTextField(userId, { userId = it }, label = { Text("Account ID") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        providers.forEach { p -> FilterChip(selected = provider == p, onClick = { provider = p }, label = { Text(p) }) }
+                    Button(onClick = {
+                        saveSettings()
+                        scope.launch {
+                            busy = true
+                            status = "Checking backend..."
+                            try {
+                                val result = request("/health")
+                                status = if (result.optBoolean("ok")) "Backend connected." else "Backend did not return healthy status."
+                            } catch (e: Exception) { status = e.message ?: "Connection failed." }
+                            busy = false
+                        }
+                    }, enabled = !busy && apiUrl.isNotBlank()) { Text("Connect") }
+                }
+                item { Text("AI provider", style = MaterialTheme.typography.titleMedium) }
+                item {
+                    ExposedDropdownMenuBox(expanded = providerMenu, onExpandedChange = { providerMenu = it }) {
+                        OutlinedTextField(provider, {}, readOnly = true, label = { Text("Provider") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(providerMenu) },
+                            modifier = Modifier.menuAnchor().fillMaxWidth())
+                        ExposedDropdownMenu(expanded = providerMenu, onDismissRequest = { providerMenu = false }) {
+                            providers.forEach { p -> DropdownMenuItem(text = { Text(p) }, onClick = {
+                                provider = p; model = ""; models = emptyList(); providerMenu = false; saveSettings()
+                            }) }
+                        }
                     }
                 }
-                item { OutlinedTextField(model, { model = it }, label = { Text("Model ID") }, modifier = Modifier.fillMaxWidth()) }
-                item { Text("Model discovery and chat connection are the next implementation step.") }
-                item { OutlinedTextField(message, { message = it }, label = { Text("Message") }, modifier = Modifier.fillMaxWidth(), minLines = 3) }
-                item { Button(onClick = { answer = "Backend connection is not wired yet."; busy = false }, enabled = !busy && message.isNotBlank()) { Text("Send") } }
-                item { Text(answer) }
+                item {
+                    Button(onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                val result = request("/api/models?provider=$provider")
+                                val array = result.optJSONArray("models") ?: JSONArray()
+                                models = (0 until array.length()).mapNotNull { i ->
+                                    val item = array.optJSONObject(i) ?: return@mapNotNull null
+                                    val id = item.optString("id")
+                                    if (id.isBlank()) null else item.optString("name", id) to id
+                                }
+                                status = if (models.isEmpty()) "No verified free models found. Check API key and free-model allowlist." else "Loaded ${models.size} free models."
+                            } catch (e: Exception) { status = e.message ?: "Model lookup failed." }
+                            busy = false
+                        }
+                    }, enabled = !busy && apiUrl.isNotBlank() && authToken.isNotBlank()) { Text("Load free models") }
+                }
+                item {
+                    ExposedDropdownMenuBox(expanded = modelMenu, onExpandedChange = { modelMenu = it }) {
+                        OutlinedTextField(model, {}, readOnly = true, label = { Text("Selected model") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(modelMenu) },
+                            modifier = Modifier.menuAnchor().fillMaxWidth())
+                        ExposedDropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }) {
+                            models.forEach { (name, id) -> DropdownMenuItem(text = { Text(name) }, onClick = {
+                                model = id; modelMenu = false; saveSettings()
+                            }) }
+                        }
+                    }
+                }
+                item { Text(status, style = MaterialTheme.typography.bodySmall) }
+                items(chat) { line ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(line.role.uppercase(), style = MaterialTheme.typography.labelSmall)
+                            Text(line.text)
+                        }
+                    }
+                }
+                item {
+                    OutlinedTextField(message, { message = it }, label = { Text("Message") },
+                        modifier = Modifier.fillMaxWidth(), minLines = 2, enabled = !busy)
+                }
+                item {
+                    Button(onClick = {
+                        val outgoing = message.trim()
+                        if (outgoing.isNotEmpty()) scope.launch {
+                            busy = true
+                            chat.add(ChatLine("you", outgoing))
+                            message = ""
+                            try {
+                                saveSettings()
+                                val payload = JSONObject().put("userId", userId).put("client", "android")
+                                    .put("message", outgoing).put("provider", provider).put("model", model)
+                                conversationId?.let { payload.put("conversationId", it) }
+                                val result = request("/api/chat", payload)
+                                conversationId = result.optString("conversationId").takeIf { it.isNotBlank() }
+                                chat.add(ChatLine("assistant", result.optString("answer", "Empty response")))
+                                status = "Using ${result.optString("provider")} / ${result.optString("model")}"
+                            } catch (e: Exception) {
+                                chat.add(ChatLine("error", e.message ?: "Request failed"))
+                            }
+                            busy = false
+                        }
+                    }, enabled = !busy && message.isNotBlank() && model.isNotBlank()) {
+                        Text(if (busy) "Working..." else "Send")
+                    }
+                }
             }
         }
     }
