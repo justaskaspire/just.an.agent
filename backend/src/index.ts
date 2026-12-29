@@ -69,7 +69,11 @@ async function handleChat(request: Request, env: Env) {
   const body = await readJson(request);
   const userId = String(body.userId ?? "").slice(0,128);
   const text = String(body.message ?? "").trim();
-  if (!userId || !text || text.length>12000) return response({error:"userId and message (max 12000 chars) are required"},400);
+  const imageDataUrl = typeof body.imageDataUrl === "string" ? body.imageDataUrl : undefined;
+  if (!userId || (!text && !imageDataUrl) || text.length>12000) return response({error:"userId and message or image are required"},400);
+  if (imageDataUrl && (imageDataUrl.length>11*1024*1024 || !/^data:image\/(jpeg|png|webp);base64,/.test(imageDataUrl))) {
+    return response({error:"Image must be JPEG, PNG, or WebP and no larger than 8 MB"},400);
+  }
   await ensureUser(env,userId);
   const provider = validProvider(body.provider) ? body.provider : null;
   const setting = await env.DB.prepare("SELECT provider,model FROM user_settings WHERE user_id=?").bind(userId).first<any>();
@@ -80,7 +84,7 @@ async function handleChat(request: Request, env: Env) {
   const owned = await env.DB.prepare("SELECT id FROM conversations WHERE id=? AND user_id=?").bind(conversationId,userId).first();
   if (!owned) return response({error:"Conversation not found"},404);
   try {
-    const answer = await runChat(env,userId,conversationId,text,chosenProvider,model);
+    const answer = await runChat(env,userId,conversationId,text || "Please describe this image.",chosenProvider,model,imageDataUrl);
     return response({answer,conversationId,provider:chosenProvider,model});
   } catch(error) {
     return response({error:error instanceof Error?error.message:"Provider request failed",provider:chosenProvider,model},502);
