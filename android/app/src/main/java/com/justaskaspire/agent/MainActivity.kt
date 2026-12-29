@@ -46,6 +46,7 @@ fun AgentScreen(context: Context) {
     var conversationId by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
+    var selectedDocument by remember { mutableStateOf<Uri?>(null) }
     var status by remember { mutableStateOf("Connect to your backend.") }
     var memoryDraft by remember { mutableStateOf("") }
     var memories by remember { mutableStateOf(listOf<Pair<String,String>>()) }
@@ -59,6 +60,9 @@ fun AgentScreen(context: Context) {
     val providers = listOf("openrouter", "cohere", "groq", "cloudflare", "gemini")
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         selectedImage = uri
+    }
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        selectedDocument = uri
     }
 
     fun saveSettings() {
@@ -221,8 +225,11 @@ fun AgentScreen(context: Context) {
                         OutlinedButton(onClick = { imagePicker.launch("image/*") }, enabled = !busy) {
                             Text(if (selectedImage == null) "Attach image" else "Change image")
                         }
-                        if (selectedImage != null) {
-                            TextButton(onClick = { selectedImage = null }, enabled = !busy) { Text("Remove") }
+                        OutlinedButton(onClick = { documentPicker.launch("text/*") }, enabled = !busy) {
+                            Text(if (selectedDocument == null) "Attach text file" else "Change file")
+                        }
+                        if (selectedImage != null || selectedDocument != null) {
+                            TextButton(onClick = { selectedImage = null; selectedDocument = null }, enabled = !busy) { Text("Remove") }
                         }
                     }
                 }
@@ -230,9 +237,12 @@ fun AgentScreen(context: Context) {
                     Button(onClick = {
                         val outgoing = message.trim()
                         val imageUri = selectedImage
-                        if (outgoing.isNotEmpty() || imageUri != null) scope.launch {
+                        val documentUri = selectedDocument
+                        if (outgoing.isNotEmpty() || imageUri != null || documentUri != null) scope.launch {
                             busy = true
-                            chat.add(ChatLine("you", outgoing.ifBlank { "[Image attached]" }))
+                            chat.add(ChatLine("you", outgoing.ifBlank {
+                                if (imageUri != null) "[Image attached]" else "[Text document attached]"
+                            })
                             message = ""
                             try {
                                 saveSettings()
@@ -249,18 +259,32 @@ fun AgentScreen(context: Context) {
                                     }
                                     payload.put("imageDataUrl", encoded)
                                 }
+                                if (documentUri != null) {
+                                    val document = withContext(Dispatchers.IO) {
+                                        val mime = context.contentResolver.getType(documentUri) ?: "text/plain"
+                                        require(mime.startsWith("text/") || mime in listOf("application/json", "application/xml")) {
+                                            "Choose a text, Markdown, CSV, JSON, or XML file."
+                                        }
+                                        val bytes = context.contentResolver.openInputStream(documentUri)?.use { it.readBytes() }
+                                            ?: throw IllegalStateException("Unable to read selected document.")
+                                        require(bytes.size <= 1024 * 1024) { "Text document limit is 1 MB." }
+                                        String(bytes, Charsets.UTF_8)
+                                    }
+                                    payload.put("documentText", document)
+                                }
                                 conversationId?.let { payload.put("conversationId", it) }
                                 val result = request("/api/chat", payload)
                                 conversationId = result.optString("conversationId").takeIf { it.isNotBlank() }
                                 chat.add(ChatLine("assistant", result.optString("answer", "Empty response")))
                                 status = "Using ${result.optString("provider")} / ${result.optString("model")}"
                                 selectedImage = null
+                                selectedDocument = null
                             } catch (e: Exception) {
                                 chat.add(ChatLine("error", e.message ?: "Request failed"))
                             }
                             busy = false
                         }
-                    }, enabled = !busy && model.isNotBlank() && (message.isNotBlank() || selectedImage != null)) {
+                    }, enabled = !busy && model.isNotBlank() && (message.isNotBlank() || selectedImage != null || selectedDocument != null)) {
                         Text(if (busy) "Working..." else "Send")
                     }
                 }
