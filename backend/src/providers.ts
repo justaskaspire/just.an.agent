@@ -20,7 +20,7 @@ export async function listModels(env: Env, provider: Provider): Promise<ModelInf
   let headers: Record<string, string> = { Authorization: `Bearer ${key}` };
   if (provider === "openrouter") url = "https://openrouter.ai/api/v1/models";
   if (provider === "groq") url = "https://api.groq.com/openai/v1/models";
-  if (provider === "cohere") url = "https://api.cohere.com/v1/models";
+  if (provider === "cohere") url = "https://api.cohere.com/v1/models?endpoint=chat";
   if (provider === "gemini") {
     url = `https://generativelanguage.googleapis.com/v1beta/models?key=${key}`;
     headers = {};
@@ -36,7 +36,7 @@ export async function listModels(env: Env, provider: Provider): Promise<ModelInf
     provider === "cloudflare" ? body.result ?? [] :
     provider === "cohere" ? body.models ?? body.data ?? [] : body.data ?? [];
   return rows.map((m: any) => {
-    const rawId = String(m.id ?? m.name ?? "");
+    const rawId = String(provider === "cohere" ? (m.name ?? m.id ?? "") : (m.id ?? m.name ?? ""));
     const id = provider === "gemini" ? rawId.replace(/^models\//, "") : rawId;
     const pricing = m.pricing;
     const openRouterZero = provider === "openrouter" &&
