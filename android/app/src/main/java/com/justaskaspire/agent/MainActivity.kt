@@ -124,11 +124,16 @@ fun AgentScreen(context: Context) {
             .putString("provider", provider).putString("model", model).apply()
     }
 
-    suspend fun request(path: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun request(
+        path: String,
+        body: JSONObject? = null,
+        method: String = if (body != null) "POST" else "GET"
+    ): JSONObject = withContext(Dispatchers.IO) {
         val base = apiUrl.trim().trimEnd('/')
         require(base.startsWith("https://")) { "Backend URL must use HTTPS." }
         val builder = Request.Builder().url(base + path).header("Authorization", "Bearer $authToken")
-        if (body != null) builder.post(body.toString().toRequestBody("application/json".toMediaType()))
+        val requestBody = body?.toString()?.toRequestBody("application/json".toMediaType())
+        builder.method(method, requestBody)
         val response = client.newCall(builder.build()).execute()
         val raw = response.body?.string().orEmpty()
         if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}: ${runCatching { JSONObject(raw).optString("error") }.getOrDefault(raw)}")
@@ -221,7 +226,7 @@ fun AgentScreen(context: Context) {
                         if (value.isNotEmpty()) scope.launch {
                             busy = true
                             try {
-                                request("/api/memory", JSONObject().put("userId", userId).put("id", id).put("content", value),)
+                                request("/api/memory", JSONObject().put("userId", userId).put("id", id).put("content", value), "PATCH")
                                 memories = memories.map { if (it.first == id) id to value else it }
                                 editingMemoryId = null
                                 status = "Memory updated permanently."
@@ -407,7 +412,7 @@ fun AgentScreen(context: Context) {
                                     scope.launch {
                                         busy = true
                                         try {
-                                            request("/api/memory", JSONObject().put("userId", userId).put("id", memory.first))
+                                            request("/api/memory", JSONObject().put("userId", userId).put("id", memory.first), "DELETE")
                                             memories = memories.filterNot { it.first == memory.first }
                                             status = "Memory deleted."
                                         } catch (e: Exception) { status = e.message ?: "Memory deletion failed." }
