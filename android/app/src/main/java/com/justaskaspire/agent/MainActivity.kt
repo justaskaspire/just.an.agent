@@ -43,7 +43,9 @@ fun AgentScreen(context: Context) {
     val prefs = remember { context.getSharedPreferences("agent", Context.MODE_PRIVATE) }
     var apiUrl by remember { mutableStateOf(prefs.getString("url", "") ?: "") }
     var authToken by remember { mutableStateOf(prefs.getString("token", "") ?: "") }
-    var userId by remember { mutableStateOf(prefs.getString("user", "android-user") ?: "android-user") }
+    var userId by remember { mutableStateOf(prefs.getString("user", "") ?: "") }
+    var telegramId by remember { mutableStateOf(prefs.getString("telegramId", "") ?: "") }
+    var loginCode by remember { mutableStateOf("") }
     var provider by remember { mutableStateOf(prefs.getString("provider", "openrouter") ?: "openrouter") }
     var model by remember { mutableStateOf(prefs.getString("model", "") ?: "") }
     var conversationId by remember { mutableStateOf(prefs.getString("conversationId", null) ?: UUID.randomUUID().toString()) }
@@ -120,7 +122,7 @@ fun AgentScreen(context: Context) {
 
     fun saveSettings() {
         prefs.edit().putString("url", apiUrl.trim().trimEnd('/'))
-            .putString("token", authToken).putString("user", userId)
+            .putString("token", authToken).putString("user", userId).putString("telegramId", telegramId)
             .putString("provider", provider).putString("model", model).apply()
     }
 
@@ -131,7 +133,8 @@ fun AgentScreen(context: Context) {
     ): JSONObject = withContext(Dispatchers.IO) {
         val base = apiUrl.trim().trimEnd('/')
         require(base.startsWith("https://")) { "Backend URL must use HTTPS." }
-        val builder = Request.Builder().url(base + path).header("Authorization", "Bearer $authToken")
+        val builder = Request.Builder().url(base + path)
+        if (authToken.isNotBlank()) builder.header("Authorization", "Bearer $authToken")
         val requestBody = body?.toString()?.toRequestBody("application/json".toMediaType())
         builder.method(method, requestBody)
         val response = client.newCall(builder.build()).execute()
@@ -259,8 +262,50 @@ fun AgentScreen(context: Context) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item { OutlinedTextField(apiUrl, { apiUrl = it }, label = { Text("Backend HTTPS URL") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
-                item { OutlinedTextField(authToken, { authToken = it }, label = { Text("Access token") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
-                item { OutlinedTextField(userId, { userId = it }, label = { Text("Account ID") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
+                item { Text("Private account login", style = MaterialTheme.typography.titleMedium) }
+                item { OutlinedTextField(telegramId, { telegramId = it }, label = { Text("Your Telegram numeric ID") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
+                item {
+                    Button(onClick = {
+                        saveSettings()
+                        scope.launch {
+                            busy = true
+                            try {
+                                val payload = JSONObject().put("telegramUserId", telegramId.trim())
+                                request("/api/auth/request-code", payload)
+                                status = "Login code sent to your Telegram. It expires in 5 minutes."
+                            } catch (e: Exception) { status = e.message ?: "Could not request login code." }
+                            busy = false
+                        }
+                    }, enabled = !busy && apiUrl.startsWith("https://") && telegramId.isNotBlank()) { Text("Send login code") }
+                }
+                item { OutlinedTextField(loginCode, { loginCode = it }, label = { Text("6-digit Telegram code") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val result = request("/api/auth/verify-code", JSONObject()
+                                        .put("telegramUserId", telegramId.trim()).put("code", loginCode.trim()))
+                                    authToken = result.optString("token")
+                                    userId = result.optString("userId")
+                                    loginCode = ""
+                                    saveSettings()
+                                    status = "Signed in. Session expires in 30 days."
+                                    runCatching { syncHistory() }
+                                } catch (e: Exception) { status = e.message ?: "Login failed." }
+                                busy = false
+                            }
+                        }, enabled = !busy && telegramId.isNotBlank() && loginCode.length == 6) { Text("Verify and sign in") }
+                        OutlinedButton(onClick = {
+                            authToken = ""; userId = ""; prefs.edit().remove("token").remove("user").apply()
+                            status = "Signed out."
+                        }, enabled = !busy && authToken.isNotBlank()) { Text("Sign out") }
+                    }
+                }
+                item {
+                    Text(if (authToken.isNotBlank()) "Signed in as $userId" else "Not signed in", style = MaterialTheme.typography.bodySmall)
+                }
                 item {
                     Button(onClick = {
                         saveSettings()
@@ -273,7 +318,7 @@ fun AgentScreen(context: Context) {
                             } catch (e: Exception) { status = e.message ?: "Connection failed." }
                             busy = false
                         }
-                    }, enabled = !busy && apiUrl.isNotBlank()) { Text("Connect") }
+                    }, enabled = !busy && apiUrl.isNotBlank()) { Text("Check backend") }
                 }
                 item { Text("AI provider", style = MaterialTheme.typography.titleMedium) }
                 item {
