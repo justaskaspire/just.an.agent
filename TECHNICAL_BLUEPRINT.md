@@ -61,7 +61,8 @@ Android APK ──────┘            │
 - `/save <text>`, add a durable memory
 - `/edit <id> | <text>`, edit a memory
 - `/forget <id>`, delete a memory
-- `/history`, browse and resume recent conversations\n- `/new`, create a new conversation
+- `/history`, browse and resume recent conversations
+- `/new`, create a new conversation
 
 ## Memory behavior
 - D1 is the source of truth. Memory does not live only in process RAM.
@@ -90,9 +91,7 @@ Current screen supports:
 
 Pending:
 - Secure per-user sign-in and account linking
-- Memory edit/delete controls in Android
 - PDF, video, and audio uploads
-- Chat history browser
 - Better message rendering and streaming
 
 ## Media plan
