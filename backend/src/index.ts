@@ -41,6 +41,10 @@ async function getOrCreateConversation(env: Env, userId: string, client: string)
 }
 
 async function runChat(env: Env, userId: string, conversationId: string, text: string, provider: Provider, model: string) {
+  const eligible = await listModels(env,provider);
+  if (!eligible.some(item => item.id === model)) {
+    throw new Error("Selected model is not verified as free or is no longer available. Run /models or reload the model list.");
+  }
   const memories = await getMemories(env,userId) as any[];
   const history = await loadHistory(env,conversationId);
   const system = "You are a helpful multimodal chat assistant. Use saved memory only when relevant. Saved user memory:\n" +
