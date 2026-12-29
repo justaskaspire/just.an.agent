@@ -33,7 +33,8 @@ export async function listModels(env: Env, provider: Provider): Promise<ModelInf
   if (!response.ok) throw new Error(`${provider} model discovery failed: HTTP ${response.status}`);
   const body: any = await response.json();
   const rows: any[] = provider === "gemini" ? body.models ?? [] :
-    provider === "cloudflare" ? body.result ?? [] : body.data ?? [];
+    provider === "cloudflare" ? body.result ?? [] :
+    provider === "cohere" ? body.models ?? body.data ?? [] : body.data ?? [];
   return rows.map((m: any) => {
     const rawId = String(m.id ?? m.name ?? "");
     const id = provider === "gemini" ? rawId.replace(/^models\//, "") : rawId;
