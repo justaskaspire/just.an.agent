@@ -14,11 +14,16 @@ const providerKey = (env: Env, provider: Provider): string | undefined => ({
 export async function listModels(env: Env, provider: Provider): Promise<ModelInfo[]> {
   const key = providerKey(env, provider);
   if (!key) return [];
-  // Groq's official Free-plan rate-limit table lists these model IDs.
+  // Groq's official Free-plan rate-limit table lists these chat-capable model IDs.
   // Cohere stays fail-closed until the owner explicitly allowlists a model
   // confirmed usable with their free Trial key.
   const defaultFreeModels: Partial<Record<Provider, string[]>> = {
-    groq: ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]
+    groq: [
+      "openai/gpt-oss-20b",
+      "openai/gpt-oss-120b",
+      "openai/gpt-oss-safeguard-20b",
+      "qwen/qwen3.8-27b"
+    ]
   };
   let allowlist: string[] = defaultFreeModels[provider] ?? [];
   try {
