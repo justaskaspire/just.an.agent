@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import android.util.Base64
 import android.net.Uri
+import android.media.MediaPlayer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import java.net.Inet4Address
@@ -56,6 +58,9 @@ fun AgentScreen(context: Context) {
     var message by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
     var selectedDocument by remember { mutableStateOf<Uri?>(null) }
+    var selectedAudio by remember { mutableStateOf<Uri?>(null) }
+    var transcriptionModel by remember { mutableStateOf("whisper-large-v3-turbo") }
+    var speechText by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Connect to your backend.") }
     var memoryDraft by remember { mutableStateOf("") }
     var editingMemoryId by remember { mutableStateOf<String?>(null) }
@@ -155,6 +160,51 @@ fun AgentScreen(context: Context) {
         val raw = response.body?.string().orEmpty()
         if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}: ${runCatching { JSONObject(raw).optString("error") }.getOrDefault(raw)}")
         JSONObject(raw)
+    }
+
+
+    suspend fun transcribeAudio(uri: Uri, selectedModel: String): String = withContext(Dispatchers.IO) {
+        require(apiUrl.startsWith("https://") && authToken.isNotBlank() && userId.isNotBlank()) { "Sign in before using audio tools." }
+        val mime=context.contentResolver.getType(uri) ?: "audio/*"
+        val bytes=context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Unable to read selected audio.")
+        require(bytes.isNotEmpty() && bytes.size <= 25*1024*1024) { "Audio must be smaller than 25 MB." }
+        val body=MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("userId",userId)
+            .addFormDataPart("model",selectedModel)
+            .addFormDataPart("file","recording",bytes.toRequestBody(mime.toMediaType()))
+            .build()
+        val req=Request.Builder().url(apiUrl.trimEnd('/')+"/api/audio/transcribe")
+            .header("Authorization","Bearer $authToken").post(body).build()
+        val res=client.newCall(req).execute()
+        val raw=res.body?.string().orEmpty()
+        if(!res.isSuccessful) throw IllegalStateException("HTTP ${res.code}: ${runCatching { JSONObject(raw).optString("error") }.getOrDefault(raw)}")
+        JSONObject(raw).optString("transcript")
+    }
+
+    suspend fun speakText(value: String) = withContext(Dispatchers.IO) {
+        require(apiUrl.startsWith("https://") && authToken.isNotBlank() && userId.isNotBlank()) { "Sign in before using speech." }
+        val payload=JSONObject().put("userId",userId).put("text",value).put("voice","hannah")
+        val req=Request.Builder().url(apiUrl.trimEnd('/')+"/api/audio/speech")
+            .header("Authorization","Bearer $authToken")
+            .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
+        val res=client.newCall(req).execute()
+        if(!res.isSuccessful) {
+            val raw=res.body?.string().orEmpty()
+            throw IllegalStateException("HTTP ${res.code}: ${runCatching { JSONObject(raw).optString("error") }.getOrDefault(raw)}")
+        }
+        val target=java.io.File(context.cacheDir,"just-an-agent-speech.wav")
+        res.body?.byteStream()?.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+            ?: throw IllegalStateException("Speech response was empty.")
+        withContext(Dispatchers.Main) {
+            MediaPlayer().apply {
+                setDataSource(target.absolutePath)
+                setOnPreparedListener { it.start() }
+                setOnCompletionListener { it.release() }
+                setOnErrorListener { player,_,_ -> player.release(); true }
+                prepareAsync()
+            }
+        }
     }
 
     suspend fun syncHistory() {
@@ -424,6 +474,46 @@ fun AgentScreen(context: Context) {
                         Text("Sync history")
                     }
                     Text("Use the same account ID as Telegram, for example tg:123456789, to see its conversations.", style = MaterialTheme.typography.labelSmall)
+                }
+
+                item { Text("Groq audio tools · free-plan limits", style = MaterialTheme.typography.titleMedium) }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { audioPicker.launch("audio/*") }, enabled = !busy) {
+                            Text(if (selectedAudio == null) "Choose audio" else "Change audio")
+                        }
+                        OutlinedButton(onClick = {
+                            transcriptionModel = if (transcriptionModel == "whisper-large-v3-turbo") "whisper-large-v3" else "whisper-large-v3-turbo"
+                        }, enabled = !busy) { Text(if (transcriptionModel.endsWith("turbo")) "Turbo" else "Higher accuracy") }
+                    }
+                    Text("Selected: ${selectedAudio?.lastPathSegment ?: "No audio"} · ${transcriptionModel}", style = MaterialTheme.typography.labelSmall)
+                    Button(onClick = {
+                        val uri=selectedAudio ?: return@Button
+                        scope.launch {
+                            busy=true
+                            try {
+                                val transcript=transcribeAudio(uri,transcriptionModel)
+                                chat.add(ChatLine("you","[Audio transcription]"))
+                                chat.add(ChatLine("assistant",transcript.ifBlank { "No speech detected." }))
+                                speechText=transcript.take(200)
+                                status="Transcribed with ${transcriptionModel}."
+                                saveCurrentChat()
+                            } catch(e:Exception) { status=e.message ?: "Audio transcription failed." }
+                            busy=false
+                        }
+                    }, enabled = !busy && selectedAudio != null && authToken.isNotBlank()) { Text("Transcribe audio") }
+                }
+                item {
+                    OutlinedTextField(speechText,{speechText=it},label={Text("Text to speak, 200 characters max")},modifier=Modifier.fillMaxWidth(),maxLines=4,enabled=!busy)
+                    Button(onClick={
+                        val value=speechText.trim()
+                        if(value.isNotEmpty()) scope.launch {
+                            busy=true
+                            try { speakText(value); status="Playing Orpheus English speech." }
+                            catch(e:Exception) { status=e.message ?: "Speech generation failed." }
+                            busy=false
+                        }
+                    },enabled=!busy && speechText.trim().isNotEmpty() && speechText.trim().length<=200 && authToken.isNotBlank()) { Text("Speak with Orpheus") }
                 }
                 item { Text("Permanent memory", style = MaterialTheme.typography.titleMedium) }
                 item {
