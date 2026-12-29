@@ -151,7 +151,7 @@ async function telegram(request: Request, env: Env) {
     return response({ok:true});
   }
   if (text==="/start" || text==="/help") {
-    await send("Welcome to just.an.agent.\n\n/models, choose a free model\n/model, show selected model\n/memory, list saved memories\n/save <text>, save permanent memory\n/forget <id>, delete memory\n/new, start a new conversation");
+    await send("Welcome to just.an.agent.\n\n/models, choose a free model\n/model, show selected model\n/id, show shared account ID\n/memory, list saved memories\n/save <text>, save permanent memory\n/forget <id>, delete memory\n/new, start a new conversation");
     return response({ok:true});
   }
   if (text==="/models") {
@@ -161,6 +161,10 @@ async function telegram(request: Request, env: Env) {
   if (text==="/model") {
     const s=await env.DB.prepare("SELECT provider,model FROM user_settings WHERE user_id=?").bind(userId).first<any>();
     await send(s?.model?`Current model: ${s.provider} / ${s.model}`:"No model selected. Use /models.");
+    return response({ok:true});
+  }
+  if (text==="/id") {
+    await send(`Your shared account ID is: tg:${msg.from.id}\nUse this exact ID in the Android app to share your saved memories and conversations.`);
     return response({ok:true});
   }
   if (text==="/memory") {
