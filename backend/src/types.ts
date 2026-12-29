@@ -10,7 +10,7 @@ export interface Env {
   CLOUDFLARE_API_TOKEN?: string;
   GEMINI_API_KEY?: string;
   APP_ENV?: string;
-  FREE_ONLY?: string;
+  FREE_ONLY?: string;\n  FREE_MODEL_ALLOWLIST?: string;
 }
 
 export type Provider = "openrouter" | "cohere" | "groq" | "cloudflare" | "gemini";
