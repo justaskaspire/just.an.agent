@@ -132,6 +132,40 @@ fun AgentScreen(context: Context) {
         JSONObject(raw)
     }
 
+    suspend fun syncHistory() {
+        require(userId.isNotBlank()) { "Account ID is required." }
+        val listing = request("/api/conversations?userId=" + Uri.encode(userId))
+        val rows = listing.optJSONArray("conversations") ?: JSONArray()
+        var imported = 0
+        for (i in 0 until minOf(rows.length(), 50)) {
+            val row = rows.optJSONObject(i) ?: continue
+            val id = row.optString("id")
+            if (id.isBlank()) continue
+            val result = request("/api/conversations/" + Uri.encode(id) + "/messages?userId=" + Uri.encode(userId))
+            val messages = result.optJSONArray("messages") ?: JSONArray()
+            val lines = mutableListOf<ChatLine>()
+            for (j in 0 until messages.length()) {
+                val item = messages.optJSONObject(j) ?: continue
+                val role = when (item.optString("role")) {
+                    "user" -> "you"
+                    "assistant" -> "assistant"
+                    else -> continue
+                }
+                val content = item.optString("content")
+                if (content.isNotBlank()) lines.add(ChatLine(role, content))
+            }
+            val title = row.optString("title").takeIf { it.isNotBlank() }
+                ?: lines.firstOrNull { it.role == "you" }?.text?.take(36)
+                ?: "Conversation"
+            val index = savedChats.indexOfFirst { it.id == id }
+            val entry = SavedChat(id, title, lines)
+            if (index >= 0) savedChats[index] = entry else savedChats.add(entry)
+            imported++
+        }
+        persistChats()
+        status = "Synced $imported conversations. Offline copies are saved."
+    }
+
     MaterialTheme {
         Scaffold(topBar = { TopAppBar(title = { Text("just.an.agent") }) }) { padding ->
             LazyColumn(
@@ -227,6 +261,18 @@ fun AgentScreen(context: Context) {
                         }
                     }
                     Text("Conversations are saved on this device and remain readable offline.", style = MaterialTheme.typography.labelSmall)
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            busy = true
+                            status = "Syncing conversations..."
+                            try { syncHistory() }
+                            catch (e: Exception) { status = e.message ?: "History sync failed." }
+                            busy = false
+                        }
+                    }, enabled = !busy && apiUrl.isNotBlank() && authToken.isNotBlank() && userId.isNotBlank()) {
+                        Text("Sync history")
+                    }
+                    Text("Use the same account ID as Telegram, for example tg:123456789, to see its conversations.", style = MaterialTheme.typography.labelSmall)
                 }
                 item { Text("Permanent memory", style = MaterialTheme.typography.titleMedium) }
                 item {
