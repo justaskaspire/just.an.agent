@@ -248,7 +248,12 @@ async function telegram(request: Request, env: Env) {
   await telegramApi(env,"sendChatAction",{chat_id:chatId,action:"typing"});
   try {
     const conversationId=await getOrCreateConversation(env,userId,"telegram");
-    let imageDataUrl: string | undefined;\n    if (Array.isArray(msg.photo) && msg.photo.length) {\n      const largest=msg.photo[msg.photo.length-1];\n      imageDataUrl=await downloadTelegramImage(env,String(largest.file_id));\n    }\n    const prompt=text || "Please describe this image.";\n    const answer=await runChat(env,userId,conversationId,prompt,setting.provider,setting.model,imageDataUrl);
+    let imageDataUrl: string | undefined;
+    if (Array.isArray(msg.photo) && msg.photo.length) {
+      const largest=msg.photo[msg.photo.length-1];
+      imageDataUrl=await downloadTelegramImage(env,String(largest.file_id));
+    }
+    const prompt=text || "Please describe this image.";\n    const answer=await runChat(env,userId,conversationId,prompt,setting.provider,setting.model,imageDataUrl);
     await send(answer || "The model returned an empty response.");
   } catch(error) {
     await send(`AI request failed. Provider: ${setting.provider}. Model: ${setting.model}. Error: ${error instanceof Error?error.message:"unknown"}`);
