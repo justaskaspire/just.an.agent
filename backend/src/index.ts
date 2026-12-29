@@ -113,7 +113,7 @@ async function sendModelPage(env: Env, chatId: number|string, userId: string, pr
 
 async function downloadTelegramImage(env: Env, fileId: string) {
   const file:any=await telegramApi(env,"getFile",{file_id:fileId});
-  if (Number(file.file_size ?? 0)>8*1024*1024) throw new Error("Image is larger than the 8 MB processing limit.");
+  if (!file.file_path) throw new Error("Telegram did not return an image file path.");\n  if (Number(file.file_size ?? 0)>8*1024*1024) throw new Error("Image is larger than the 8 MB processing limit.");
   const download=await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${file.file_path}`);
   if (!download.ok) throw new Error(`Telegram image download failed: HTTP ${download.status}`);
   const bytes=new Uint8Array(await download.arrayBuffer());
@@ -189,7 +189,7 @@ async function telegram(request: Request, env: Env) {
     return response({ok:true});
   }
   if (text==="/start" || text==="/help") {
-    await send("Welcome to just.an.agent.\n\n/models, choose a free model\n/model, show selected model\n/id, show shared account ID\n/memory, list saved memories\n/save <text>, save permanent memory\n/forget <id>, delete memory\n/new, start a new conversation");
+    await send("Welcome to just.an.agent.\n\n/models, choose a free model\n/model, show selected model\n/id, show shared account ID\n/memory, list saved memories\n/save <text>, save permanent memory\n/forget <id>, delete memory\n/edit <id> | <text>, edit memory\n/new, start a new conversation");
     return response({ok:true});
   }
   if (text==="/models") {
