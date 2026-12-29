@@ -54,8 +54,8 @@ async function runChat(env: Env, userId: string, conversationId: string, text: s
   const conversation = await env.DB.prepare("SELECT summary FROM conversations WHERE id=? AND user_id=?")
     .bind(conversationId,userId).first<{summary:string|null}>();
   const system = "You are a helpful multimodal chat assistant. Use saved memory only when relevant. " +
-    (conversation?.summary ? "Earlier context from this conversation:\\n" + conversation.summary + "\\n" : "") +
-    "Saved user memory:\\n" + memories.slice(0,20).map(m => `- ${m.content}`).join("\\n");
+    (conversation?.summary ? "Earlier context from this conversation:\n" + conversation.summary + "\\n" : "") +
+    "Saved user memory:\n" + memories.slice(0,20).map(m => `- ${m.content}`).join("\n");
   const userContent = imageDataUrl
     ? [{type:"text" as const,text}, {type:"image_url" as const,image_url:{url:imageDataUrl}}]
     : text;
