@@ -2,8 +2,12 @@ package com.justaskaspire.agent
 
 import android.content.Context
 import android.os.Bundle
+import android.util.Base64
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -41,6 +45,7 @@ fun AgentScreen(context: Context) {
     var model by remember { mutableStateOf(prefs.getString("model", "") ?: "") }
     var conversationId by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf("") }
+    var selectedImage by remember { mutableStateOf<Uri?>(null) }
     var status by remember { mutableStateOf("Connect to your backend.") }
     var busy by remember { mutableStateOf(false) }
     var modelMenu by remember { mutableStateOf(false) }
@@ -50,6 +55,9 @@ fun AgentScreen(context: Context) {
     val scope = rememberCoroutineScope()
     val client = remember { OkHttpClient() }
     val providers = listOf("openrouter", "cohere", "groq", "cloudflare", "gemini")
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        selectedImage = uri
+    }
 
     fun saveSettings() {
         prefs.edit().putString("url", apiUrl.trim().trimEnd('/'))
@@ -148,27 +156,50 @@ fun AgentScreen(context: Context) {
                         modifier = Modifier.fillMaxWidth(), minLines = 2, enabled = !busy)
                 }
                 item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { imagePicker.launch("image/*") }, enabled = !busy) {
+                            Text(if (selectedImage == null) "Attach image" else "Change image")
+                        }
+                        if (selectedImage != null) {
+                            TextButton(onClick = { selectedImage = null }, enabled = !busy) { Text("Remove") }
+                        }
+                    }
+                }
+                item {
                     Button(onClick = {
                         val outgoing = message.trim()
-                        if (outgoing.isNotEmpty()) scope.launch {
+                        val imageUri = selectedImage
+                        if (outgoing.isNotEmpty() || imageUri != null) scope.launch {
                             busy = true
-                            chat.add(ChatLine("you", outgoing))
+                            chat.add(ChatLine("you", outgoing.ifBlank { "[Image attached]" }))
                             message = ""
                             try {
                                 saveSettings()
                                 val payload = JSONObject().put("userId", userId).put("client", "android")
                                     .put("message", outgoing).put("provider", provider).put("model", model)
+                                if (imageUri != null) {
+                                    val encoded = withContext(Dispatchers.IO) {
+                                        val mime = context.contentResolver.getType(imageUri) ?: "image/jpeg"
+                                        require(mime in listOf("image/jpeg", "image/png", "image/webp")) { "Choose a JPEG, PNG, or WebP image." }
+                                        val bytes = context.contentResolver.openInputStream(imageUri)?.use { it.readBytes() }
+                                            ?: throw IllegalStateException("Unable to read selected image.")
+                                        require(bytes.size <= 8 * 1024 * 1024) { "Image limit is 8 MB." }
+                                        "data:$mime;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+                                    }
+                                    payload.put("imageDataUrl", encoded)
+                                }
                                 conversationId?.let { payload.put("conversationId", it) }
                                 val result = request("/api/chat", payload)
                                 conversationId = result.optString("conversationId").takeIf { it.isNotBlank() }
                                 chat.add(ChatLine("assistant", result.optString("answer", "Empty response")))
                                 status = "Using ${result.optString("provider")} / ${result.optString("model")}"
+                                selectedImage = null
                             } catch (e: Exception) {
                                 chat.add(ChatLine("error", e.message ?: "Request failed"))
                             }
                             busy = false
                         }
-                    }, enabled = !busy && message.isNotBlank() && model.isNotBlank()) {
+                    }, enabled = !busy && model.isNotBlank() && (message.isNotBlank() || selectedImage != null)) {
                         Text(if (busy) "Working..." else "Send")
                     }
                 }
