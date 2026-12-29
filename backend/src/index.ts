@@ -70,40 +70,56 @@ async function runChat(env: Env, userId: string, conversationId: string, text: s
 
 
 async function archiveOlderConversations(env: Env, userId: string, provider: Provider, model: string) {
-  // Keep the 10 most recently active conversations as full transcripts.
-  const older = await env.DB.prepare(`
-    SELECT c.id,c.summary FROM conversations c
+  // Process at most one eligible conversation per chat request to protect latency and free quotas.
+  // Never remove transcript rows until a non-empty summary has been persisted successfully.
+  const older = await env.DB.prepare(\`
+    SELECT c.id,c.summary
+    FROM conversations c
     WHERE c.user_id=?
-    ORDER BY COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id=c.id),c.updated_at) DESC
-    LIMIT -1 OFFSET 10
-  `).bind(userId).all<{id:string;summary:string|null}>();
-  for (const conversation of older.results) {
-    const rows = await env.DB.prepare(
-      "SELECT role,content FROM messages WHERE conversation_id=? ORDER BY created_at ASC,id ASC LIMIT 1000"
-    ).bind(conversation.id).all<{role:string;content:string}>();
-    if (!rows.results.length) continue;
-    const transcript = rows.results.map(m => `${m.role}: ${m.content}`).join("\n").slice(-18000);
-    const prompt = [
-      "Create a compact, durable context summary of this older conversation.",
-      "Preserve the user's goals, preferences, constraints, decisions, project names, unresolved tasks, and important facts.",
-      "Remove greetings, repetition, and temporary details. Do not invent facts.",
-      "Use concise bullets. Keep it under 1800 characters.",
-      conversation.summary ? "Previous summary to update:\n" + conversation.summary : "",
-      "Conversation messages:\n" + transcript
-    ].filter(Boolean).join("\n\n");
-    try {
-      const summary = await generate(env,provider,model,[
-        {role:"system",content:"You summarize conversations accurately. Never add unsupported information."},
-        {role:"user",content:prompt}
-      ]);
-      if (!summary.trim()) continue;
-      await env.DB.prepare("UPDATE conversations SET summary=?, archived_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?")
-        .bind(summary.trim().slice(0,6000),conversation.id,userId).run();
-      // Delete full cloud transcript only after the summary has been saved.
-      await env.DB.prepare("DELETE FROM messages WHERE conversation_id=?").bind(conversation.id).run();
-    } catch {
-      // Keep the full transcript if summarization fails. A later chat request retries.
-    }
+      AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=c.id)
+      AND c.id IN (
+        SELECT ranked.id FROM conversations ranked
+        WHERE ranked.user_id=?
+        ORDER BY COALESCE(
+          (SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id=ranked.id),
+          ranked.updated_at
+        ) DESC, ranked.id ASC
+        LIMIT -1 OFFSET 10
+      )
+    ORDER BY COALESCE(
+      (SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id=c.id),
+      c.updated_at
+    ) DESC, c.id ASC
+    LIMIT 1
+  \`).bind(userId,userId).first<{id:string;summary:string|null}>();
+  if (!older) return;
+
+  const rows = await env.DB.prepare(
+    "SELECT role,content FROM messages WHERE conversation_id=? ORDER BY created_at ASC,id ASC LIMIT 1000"
+  ).bind(older.id).all<{role:string;content:string}>();
+  if (!rows.results.length) return;
+  const transcript = rows.results.map(m => \`\${m.role}: \${m.content}\`).join("\n").slice(-18000);
+  const prompt = [
+    "Update the durable context summary of this conversation.",
+    "Preserve goals, preferences, constraints, decisions, project names, unresolved tasks, and important facts.",
+    "Remove greetings, repetition, and temporary details. Do not invent facts.",
+    "Use concise bullets. Keep it under 1800 characters.",
+    older.summary ? "Previous summary to preserve and update:\n" + older.summary : "",
+    "New conversation messages:\n" + transcript
+  ].filter(Boolean).join("\n\n");
+  try {
+    const summary = await generate(env,provider,model,[
+      {role:"system",content:"You summarize conversations accurately. Preserve supported facts from the previous summary and new messages. Never add unsupported information."},
+      {role:"user",content:prompt}
+    ]);
+    if (!summary.trim()) return;
+    const saved = await env.DB.prepare(
+      "UPDATE conversations SET summary=?, archived_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?"
+    ).bind(summary.trim().slice(0,6000),older.id,userId).run();
+    if (saved.meta.changes < 1) return;
+    await env.DB.prepare("DELETE FROM messages WHERE conversation_id=?").bind(older.id).run();
+  } catch {
+    // Provider or database failures leave the original transcript available for retry.
   }
 }
 
