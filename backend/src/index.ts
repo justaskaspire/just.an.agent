@@ -647,7 +647,8 @@ export default {
         const rows=await env.DB.prepare("SELECT id,role,content,provider,model,created_at FROM messages WHERE conversation_id=? ORDER BY created_at ASC,id ASC LIMIT 1000").bind(conversationId).all();
         return response({summary:owned.summary ?? null,archivedAt:owned.archived_at ?? null,messages:rows.results});
       }
-      if (url.pathname==="/api/audio/transcribe" && request.method==="POST") return handleAudioTranscription(request,env);\n      if (url.pathname==="/api/audio/speech" && request.method==="POST") return handleAudioSpeech(request,env);\n      if (url.pathname==="/api/chat" && request.method==="POST") return handleChat(request,env);
+      if (url.pathname==="/api/audio/transcribe" && request.method==="POST") return handleAudioTranscription(request,env);
+      if (url.pathname==="/api/audio/speech" && request.method==="POST") return handleAudioSpeech(request,env);\n      if (url.pathname==="/api/chat" && request.method==="POST") return handleChat(request,env);
       if (url.pathname==="/telegram/webhook" && request.method==="POST") return telegram(request,env);
       return response({error:"Not found"},404);
     } catch(error) {
