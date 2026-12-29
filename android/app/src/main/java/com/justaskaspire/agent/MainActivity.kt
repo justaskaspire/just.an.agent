@@ -47,6 +47,8 @@ fun AgentScreen(context: Context) {
     var message by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
     var status by remember { mutableStateOf("Connect to your backend.") }
+    var memoryDraft by remember { mutableStateOf("") }
+    var memories by remember { mutableStateOf(listOf<Pair<String,String>>()) }
     var busy by remember { mutableStateOf(false) }
     var modelMenu by remember { mutableStateOf(false) }
     var providerMenu by remember { mutableStateOf(false) }
@@ -143,6 +145,65 @@ fun AgentScreen(context: Context) {
                     }
                 }
                 item { Text(status, style = MaterialTheme.typography.bodySmall) }
+                item { Text("Permanent memory", style = MaterialTheme.typography.titleMedium) }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val result = request("/api/memory?userId=" + Uri.encode(userId))
+                                    val array = result.optJSONArray("memories") ?: JSONArray()
+                                    memories = (0 until array.length()).mapNotNull { i ->
+                                        val item = array.optJSONObject(i) ?: return@mapNotNull null
+                                        val id = item.optString("id")
+                                        val content = item.optString("content")
+                                        if (id.isBlank()) null else id to content
+                                    }
+                                    status = "Loaded ${memories.size} saved memories."
+                                } catch (e: Exception) { status = e.message ?: "Memory load failed." }
+                                busy = false
+                            }
+                        }, enabled = !busy && apiUrl.isNotBlank() && authToken.isNotBlank()) { Text("Load memory") }
+                    }
+                }
+                item {
+                    OutlinedTextField(memoryDraft, { memoryDraft = it },
+                        label = { Text("Save a permanent memory") }, modifier = Modifier.fillMaxWidth(),
+                        minLines = 2, enabled = !busy)
+                }
+                item {
+                    Button(onClick = {
+                        val value = memoryDraft.trim()
+                        if (value.isNotEmpty()) scope.launch {
+                            busy = true
+                            try {
+                                val payload = JSONObject().put("userId", userId).put("content", value)
+                                request("/api/memory", payload)
+                                memoryDraft = ""
+                                val result = request("/api/memory?userId=" + Uri.encode(userId))
+                                val array = result.optJSONArray("memories") ?: JSONArray()
+                                memories = (0 until array.length()).mapNotNull { i ->
+                                    val item = array.optJSONObject(i) ?: return@mapNotNull null
+                                    val id = item.optString("id")
+                                    if (id.isBlank()) null else id to item.optString("content")
+                                }
+                                status = "Memory saved permanently."
+                            } catch (e: Exception) { status = e.message ?: "Memory save failed." }
+                            busy = false
+                        }
+                    }, enabled = !busy && memoryDraft.isNotBlank() && apiUrl.isNotBlank() && authToken.isNotBlank()) {
+                        Text("Save memory")
+                    }
+                }
+                items(memories) { memory ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text("MEMORY · ${memory.first.take(8)}", style = MaterialTheme.typography.labelSmall)
+                            Text(memory.second)
+                        }
+                    }
+                }
                 items(chat) { line ->
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp)) {
