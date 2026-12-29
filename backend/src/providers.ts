@@ -14,8 +14,17 @@ const providerKey = (env: Env, provider: Provider): string | undefined => ({
 export async function listModels(env: Env, provider: Provider): Promise<ModelInfo[]> {
   const key = providerKey(env, provider);
   if (!key) return [];
-  let allowlist: string[] = [];
-  try { allowlist = JSON.parse(env.FREE_MODEL_ALLOWLIST ?? "{}")[provider] ?? []; } catch { allowlist = []; }
+  const defaultFreeModels: Partial<Record<Provider, string[]>> = {
+    // Groq documents these models in its Free-plan rate-limit table.
+    groq: ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]
+  };
+  let allowlist: string[] = defaultFreeModels[provider] ?? [];
+  try {
+    const configured = JSON.parse(env.FREE_MODEL_ALLOWLIST ?? "{}");
+    if (Array.isArray(configured[provider])) allowlist = configured[provider];
+  } catch {
+    // Keep the built-in, narrowly-scoped Groq Free-plan IDs; other providers fail closed.
+  }
   let url = "";
   let headers: Record<string, string> = { Authorization: `Bearer ${key}` };
   if (provider === "openrouter") url = "https://openrouter.ai/api/v1/models";
