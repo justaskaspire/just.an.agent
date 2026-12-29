@@ -129,6 +129,19 @@ async function downloadTelegramImage(env: Env, fileId: string) {
   return `data:image/jpeg;base64,${base64}`;
 }
 
+async function downloadTelegramTextFile(env: Env, fileId: string, fileSize?: number) {
+  const maxBytes=1024*1024;
+  if (Number(fileSize ?? 0)>maxBytes) throw new Error("Text documents are limited to 1 MB.");
+  const file:any=await telegramApi(env,"getFile",{file_id:fileId});
+  if (!file.file_path) throw new Error("Telegram did not return a document path.");
+  if (Number(file.file_size ?? 0)>maxBytes) throw new Error("Text documents are limited to 1 MB.");
+  const download=await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${file.file_path}`);
+  if (!download.ok) throw new Error(`Telegram document download failed: HTTP ${download.status}`);
+  const bytes=new Uint8Array(await download.arrayBuffer());
+  if (bytes.byteLength>maxBytes) throw new Error("Text documents are limited to 1 MB.");
+  return new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+}
+
 async function telegram(request: Request, env: Env) {
   if (!env.TELEGRAM_BOT_TOKEN) return response({error:"Telegram bot token missing"},503);
   const secret=request.headers.get("x-telegram-bot-api-secret-token");
@@ -189,11 +202,24 @@ async function telegram(request: Request, env: Env) {
   const send=async (value:string,keyboard?:unknown)=>telegramApi(env,"sendMessage",{
     chat_id:chatId,text:value,...(keyboard?{reply_markup:keyboard}:{})
   });
-  if (msg.video || msg.document || msg.audio || msg.voice) {
-    await send("Video, audio, and document understanding are still being built.");
+  if (msg.video || msg.audio || msg.voice) {
+    await send("Video and audio understanding are still being built. Text documents are supported.");
     return response({ok:true});
   }
-  if (!text && !msg.photo) return response({ok:true});
+  let documentText="";
+  if (msg.document) {
+    const name=String(msg.document.file_name ?? "").toLowerCase();
+    const mime=String(msg.document.mime_type ?? "").toLowerCase();
+    const supported=/\\.(txt|md|csv|json|xml|html|log)$/i.test(name) ||
+      ["text/plain","text/markdown","text/csv","application/json","application/xml","text/xml","text/html"].includes(mime);
+    if (!supported) {
+      await send("Unsupported document type. Send TXT, Markdown, CSV, JSON, XML, HTML, or LOG text files up to 1 MB.");
+      return response({ok:true});
+    }
+    try { documentText=await downloadTelegramTextFile(env,String(msg.document.file_id),msg.document.file_size); }
+    catch(e) { await send(e instanceof Error?e.message:"Document download failed."); return response({ok:true}); }
+  }
+  if (!text && !msg.photo && !documentText) return response({ok:true});
   if (text==="/start" || text==="/help") {
     await send("Welcome to just.an.agent.\n\n/models, choose a free model\n/model, show selected model\n/id, show shared account ID\n/memory, list saved memories\n/save <text>, save permanent memory\n/forget <id>, delete memory\n/edit <id> | <text>, edit memory\n/new, start a new conversation");
     return response({ok:true});
@@ -259,7 +285,9 @@ async function telegram(request: Request, env: Env) {
       const largest=msg.photo[msg.photo.length-1];
       imageDataUrl=await downloadTelegramImage(env,String(largest.file_id));
     }
-    const prompt=text || "Please describe this image.";
+    const prompt=documentText
+      ? `Please analyze this attached text document.\\n\\nFilename: ${String(msg.document?.file_name ?? "document")}\\n\\n${documentText}${text ? `\\n\\nUser request: ${text}` : ""}`
+      : text || "Please describe this image.";
     const answer=await runChat(env,userId,conversationId,prompt,setting.provider,setting.model,imageDataUrl);
     await send(answer || "The model returned an empty response.");
   } catch(error) {
