@@ -42,15 +42,22 @@ async function getOrCreateConversation(env: Env, userId: string, client: string)
 
 async function runChat(env: Env, userId: string, conversationId: string, text: string, provider: Provider, model: string, imageDataUrl?: string) {
   const eligible = await listModels(env,provider);
-  const selected = eligible.find(item => item.id === model);\n  if (!selected) {
+  const selected = eligible.find(item => item.id === model);
+  if (!selected) {
     throw new Error("Selected model is not verified as free or is no longer available. Run /models or reload the model list.");
+  }
+  if (imageDataUrl && provider !== "gemini" && !(provider === "openrouter" && selected.modalities.includes("image"))) {
+    throw new Error("This selected model is not verified for image input. Choose a vision model from OpenRouter or Gemini.");
   }
   const memories = await getMemories(env,userId) as any[];
   const history = await loadHistory(env,conversationId);
   const system = "You are a helpful multimodal chat assistant. Use saved memory only when relevant. Saved user memory:\n" +
     memories.slice(0,20).map(m => `- ${m.content}`).join("\n");
-  const messages: ChatMessage[] = [{role:"system",content:system},...history,{role:"user",content:text}];
-  await saveMessage(env,conversationId,"user",text);
+  const userContent = imageDataUrl
+    ? [{type:"text" as const,text}, {type:"image_url" as const,image_url:{url:imageDataUrl}}]
+    : text;
+  const messages: ChatMessage[] = [{role:"system",content:system},...history,{role:"user",content:userContent}];
+  await saveMessage(env,conversationId,"user",text + (imageDataUrl ? " [Image attached]" : ""));
   const answer = await generate(env,provider,model,messages);
   await saveMessage(env,conversationId,"assistant",answer,provider,model);
   await env.DB.prepare("UPDATE conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(conversationId).run();
@@ -173,7 +180,7 @@ async function telegram(request: Request, env: Env) {
   if (!msg?.chat?.id || !msg?.from?.id) return response({ok:true});
   const chatId=msg.chat.id, userId=`tg:${msg.from.id}`;
   await ensureUser(env,userId,String(msg.from.id));
-  const text=String(msg.text ?? "").trim();
+  const text=String(msg.text ?? msg.caption ?? "").trim();
   const send=async (value:string,keyboard?:unknown)=>telegramApi(env,"sendMessage",{
     chat_id:chatId,text:value,...(keyboard?{reply_markup:keyboard}:{})
   });
