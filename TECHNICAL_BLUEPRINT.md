@@ -141,5 +141,5 @@ No deployment or merge to `main` is performed by CI.
 - GitHub Actions checks the backend TypeScript and builds the Android debug APK.
 - CI also runs SQLite regression tests against every migration, including migration 0004. The tests verify new columns, index creation, preservation of existing conversations, and summary updates.
 - Migration 0004 passed a local SQLite schema execution check.
-- Remote D1 application is still blocked: `backend/wrangler.toml` contains a placeholder database UUID, and the connected Cloudflare account currently has no database named `just-an-agent-memory`. Do not apply the migration to an unrelated database.
+- Remote D1 database `just-an-agent-memory` is created in the EEUR region. Migrations 0001 through 0004 are recorded in `d1_migrations`; the `summary` and `archived_at` columns and `idx_conversations_user_updated` index were verified on the remote database. The UUID is configured in `backend/wrangler.toml`.
 - The latest completed CI run must be checked against the current branch head before claiming the complete build passes.
