@@ -48,7 +48,7 @@ async function runChat(env: Env, userId: string, conversationId: string, text: s
   const memories = await getMemories(env,userId) as any[];
   const history = await loadHistory(env,conversationId);
   const system = "You are a helpful multimodal chat assistant. Use saved memory only when relevant. Saved user memory:\n" +
-    memories.map(m => `- ${m.content}`).join("\n");
+    memories.slice(0,20).map(m => `- ${m.content}`).join("\n");
   const messages: ChatMessage[] = [{role:"system",content:system},...history,{role:"user",content:text}];
   await saveMessage(env,conversationId,"user",text);
   const answer = await generate(env,provider,model,messages);
