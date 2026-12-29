@@ -10,20 +10,9 @@ export interface Env {
   CLOUDFLARE_API_TOKEN?: string;
   GEMINI_API_KEY?: string;
   APP_ENV?: string;
-  FREE_ONLY?: string;\n  FREE_MODEL_ALLOWLIST?: string;
+  FREE_ONLY?: string;
+  FREE_MODEL_ALLOWLIST?: string;
 }
-
 export type Provider = "openrouter" | "cohere" | "groq" | "cloudflare" | "gemini";
-
-export interface ChatMessage {
-  role: "system" | "user" | "assistant";
-  content: string;
-}
-
-export interface ModelInfo {
-  id: string;
-  name: string;
-  provider: Provider;
-  free: boolean;
-  modalities: string[];
-}
+export interface ChatMessage { role: "system" | "user" | "assistant"; content: string; }
+export interface ModelInfo { id: string; name: string; provider: Provider; free: boolean; modalities: string[]; }
