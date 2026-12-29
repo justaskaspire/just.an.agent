@@ -14,5 +14,8 @@ export interface Env {
   FREE_MODEL_ALLOWLIST?: string;
 }
 export type Provider = "openrouter" | "cohere" | "groq" | "cloudflare" | "gemini";
-export interface ChatMessage { role: "system" | "user" | "assistant"; content: string; }
+export type ChatPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+export interface ChatMessage { role: "system" | "user" | "assistant"; content: string | ChatPart[]; }
 export interface ModelInfo { id: string; name: string; provider: Provider; free: boolean; modalities: string[]; }
