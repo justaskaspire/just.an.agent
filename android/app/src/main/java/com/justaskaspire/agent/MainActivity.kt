@@ -163,7 +163,8 @@ fun AgentScreen(context: Context) {
                 }
                 fullImported++
             } else if (summary.isNotBlank()) {
-                lines.add(ChatLine("context", "Older conversation summary\\n$summary"))
+                if (existing != null && existing.lines.isNotEmpty()) lines.addAll(existing.lines)
+                else lines.add(ChatLine("context", "Older conversation summary\n$summary"))
                 summariesImported++
             } else if (existing != null) {
                 // Preserve an existing offline full transcript when the server has no summary.
