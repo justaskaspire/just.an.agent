@@ -137,14 +137,21 @@ fun AgentScreen(context: Context) {
         val listing = request("/api/conversations?userId=" + Uri.encode(userId))
         val rows = listing.optJSONArray("conversations") ?: JSONArray()
         var imported = 0
-        for (i in 0 until minOf(rows.length(), 50)) {
+        var fullImported = 0
+        var summariesImported = 0
+        for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: continue
             val id = row.optString("id")
             if (id.isBlank()) continue
-            val result = request("/api/conversations/" + Uri.encode(id) + "/messages?userId=" + Uri.encode(userId))
-            val messages = result.optJSONArray("messages") ?: JSONArray()
+            val summary = row.optString("summary")
+            val existingIndex = savedChats.indexOfFirst { it.id == id }
+            val existing = if (existingIndex >= 0) savedChats[existingIndex] else null
+            val isFullHistory = row.optInt("message_count") > 0 && fullImported < 10
             val lines = mutableListOf<ChatLine>()
-            for (j in 0 until messages.length()) {
+            if (isFullHistory) {
+                val result = request("/api/conversations/" + Uri.encode(id) + "/messages?userId=" + Uri.encode(userId))
+                val messages = result.optJSONArray("messages") ?: JSONArray()
+                for (j in 0 until messages.length()) {
                 val item = messages.optJSONObject(j) ?: continue
                 val role = when (item.optString("role")) {
                     "user" -> "you"
@@ -152,18 +159,25 @@ fun AgentScreen(context: Context) {
                     else -> continue
                 }
                 val content = item.optString("content")
-                if (content.isNotBlank()) lines.add(ChatLine(role, content))
+                    if (content.isNotBlank()) lines.add(ChatLine(role, content))
+                }
+                fullImported++
+            } else if (summary.isNotBlank()) {
+                lines.add(ChatLine("context", "Older conversation summary\\n$summary"))
+                summariesImported++
+            } else if (existing != null) {
+                // Preserve an existing offline full transcript when the server has no summary.
+                lines.addAll(existing.lines)
             }
             val title = row.optString("title").takeIf { it.isNotBlank() }
                 ?: lines.firstOrNull { it.role == "you" }?.text?.take(36)
                 ?: "Conversation"
-            val index = savedChats.indexOfFirst { it.id == id }
             val entry = SavedChat(id, title, lines)
-            if (index >= 0) savedChats[index] = entry else savedChats.add(entry)
+            if (existingIndex >= 0) savedChats[existingIndex] = entry else savedChats.add(entry)
             imported++
         }
         persistChats()
-        status = "Synced $imported conversations. Offline copies are saved."
+        status = "Synced $imported chats: $fullImported full, $summariesImported summaries. Offline copies are saved."
     }
 
     MaterialTheme {

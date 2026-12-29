@@ -51,8 +51,11 @@ async function runChat(env: Env, userId: string, conversationId: string, text: s
   }
   const memories = await getMemories(env,userId) as any[];
   const history = await loadHistory(env,conversationId);
-  const system = "You are a helpful multimodal chat assistant. Use saved memory only when relevant. Saved user memory:\n" +
-    memories.slice(0,20).map(m => `- ${m.content}`).join("\n");
+  const conversation = await env.DB.prepare("SELECT summary FROM conversations WHERE id=? AND user_id=?")
+    .bind(conversationId,userId).first<{summary:string|null}>();
+  const system = "You are a helpful multimodal chat assistant. Use saved memory only when relevant. " +
+    (conversation?.summary ? "Earlier context from this conversation:\\n" + conversation.summary + "\\n" : "") +
+    "Saved user memory:\\n" + memories.slice(0,20).map(m => `- ${m.content}`).join("\\n");
   const userContent = imageDataUrl
     ? [{type:"text" as const,text}, {type:"image_url" as const,image_url:{url:imageDataUrl}}]
     : text;
@@ -61,7 +64,47 @@ async function runChat(env: Env, userId: string, conversationId: string, text: s
   const answer = await generate(env,provider,model,messages);
   await saveMessage(env,conversationId,"assistant",answer,provider,model);
   await env.DB.prepare("UPDATE conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(conversationId).run();
+  await archiveOlderConversations(env,userId,provider,model);
   return answer;
+}
+
+
+async function archiveOlderConversations(env: Env, userId: string, provider: Provider, model: string) {
+  // Keep the 10 most recently active conversations as full transcripts.
+  const older = await env.DB.prepare(`
+    SELECT c.id,c.summary FROM conversations c
+    WHERE c.user_id=?
+    ORDER BY COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id=c.id),c.updated_at) DESC
+    LIMIT -1 OFFSET 10
+  `).bind(userId).all<{id:string;summary:string|null}>();
+  for (const conversation of older.results) {
+    const rows = await env.DB.prepare(
+      "SELECT role,content FROM messages WHERE conversation_id=? ORDER BY created_at ASC,id ASC LIMIT 1000"
+    ).bind(conversation.id).all<{role:string;content:string}>();
+    if (!rows.results.length) continue;
+    const transcript = rows.results.map(m => `${m.role}: ${m.content}`).join("\n").slice(-18000);
+    const prompt = [
+      "Create a compact, durable context summary of this older conversation.",
+      "Preserve the user's goals, preferences, constraints, decisions, project names, unresolved tasks, and important facts.",
+      "Remove greetings, repetition, and temporary details. Do not invent facts.",
+      "Use concise bullets. Keep it under 1800 characters.",
+      conversation.summary ? "Previous summary to update:\n" + conversation.summary : "",
+      "Conversation messages:\n" + transcript
+    ].filter(Boolean).join("\n\n");
+    try {
+      const summary = await generate(env,provider,model,[
+        {role:"system",content:"You summarize conversations accurately. Never add unsupported information."},
+        {role:"user",content:prompt}
+      ]);
+      if (!summary.trim()) continue;
+      await env.DB.prepare("UPDATE conversations SET summary=?, archived_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?")
+        .bind(summary.trim().slice(0,6000),conversation.id,userId).run();
+      // Delete full cloud transcript only after the summary has been saved.
+      await env.DB.prepare("DELETE FROM messages WHERE conversation_id=?").bind(conversation.id).run();
+    } catch {
+      // Keep the full transcript if summarization fails. A later chat request retries.
+    }
+  }
 }
 
 async function handleChat(request: Request, env: Env) {
@@ -341,7 +384,7 @@ export default {
           const userId=String(url.searchParams.get("userId") ?? "").slice(0,128);
           if (!userId) return response({error:"userId is required"},400);
           const rows=await env.DB.prepare(
-            "SELECT c.id,c.client,c.title,c.created_at,c.updated_at,COUNT(m.id) AS message_count,MAX(m.created_at) AS last_message_at FROM conversations c LEFT JOIN messages m ON m.conversation_id=c.id WHERE c.user_id=? GROUP BY c.id ORDER BY COALESCE(MAX(m.created_at),c.updated_at) DESC LIMIT 200"
+            "SELECT c.id,c.client,c.title,c.summary,c.archived_at,c.created_at,c.updated_at,COUNT(m.id) AS message_count,MAX(m.created_at) AS last_message_at FROM conversations c LEFT JOIN messages m ON m.conversation_id=c.id WHERE c.user_id=? GROUP BY c.id ORDER BY COALESCE(MAX(m.created_at),c.updated_at) DESC LIMIT 200"
           ).bind(userId).all();
           return response({conversations:rows.results});
         }

@@ -66,7 +66,9 @@ Android APK ──────┘            │
 ## Memory behavior
 - D1 is the source of truth. Memory does not live only in process RAM.
 - Messages and memories survive Worker restarts.
-- The database retains full conversation messages. The model receives the latest 20 messages from the active conversation.
+- The 10 most recently active conversations retain full cloud transcripts. Older conversations are compacted into durable summaries, then their full cloud message rows are deleted only after summary persistence succeeds.
+- The model receives the latest 20 messages from the active conversation plus that conversation's archived summary when present.
+- Android history sync downloads full messages for the 10 most recent chats and summaries for older chats. All conversation titles remain visible. Existing local offline transcripts are preserved.
 - The model receives up to 20 recent saved memories as context.
 - Telegram account ID format is `tg:<telegram-user-id>`. Enter the same value in Android to share memory and conversation identity.
 - Current memory saving is explicit. Automatic memory extraction and semantic retrieval are future work.
@@ -119,3 +121,13 @@ No deployment or merge to `main` is performed by CI.
 - `POST /api/conversations` accepts `userId`, optional `id`, and optional `client`. It creates or safely reuses a conversation ID owned by the same account.
 - `GET /api/conversations/<id>/messages?userId=<id>` returns up to 1,000 messages after verifying conversation ownership.
 - All three endpoints require the existing bearer authorization. Android still needs UI-level background sync and conflict handling before Telegram and Android history appears automatically in both clients.
+
+
+## Tiered conversation memory
+
+- Keep full cloud transcripts for the 10 most recently active conversations per user.
+- When a conversation falls outside the latest 10, summarize its important context with the currently selected verified-free model.
+- Save the summary to the conversation record before deleting its full cloud message rows. If summarization fails, retain the full transcript and retry on a later chat request.
+- Older conversations remain listed. Android sync imports their compact summary instead of requesting a full transcript.
+- Local Android copies are not deleted by cloud archival and remain readable offline.
+- Summaries preserve goals, preferences, constraints, decisions, and unfinished work. They are separate from explicit permanent memories.

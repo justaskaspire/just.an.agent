@@ -31,7 +31,8 @@ Use exact IDs returned by each provider. Keep the allowlist empty until you veri
 ## Permanent memory
 D1 stores:
 - User memories
-- Full conversation messages
+- Full messages for the 10 most recently active conversations
+- Compact summaries for older conversations
 - Conversation records
 - Provider/model settings
 - Active conversation per client
@@ -50,7 +51,7 @@ Memory survives Worker restarts. Telegram and Android share memory when configur
 - `/edit <memory-id> | <new text>`
 - `/new`
 
-Text chat, provider/model selection, persistent conversations, and memory create/list/edit/delete are implemented. Authenticated `/api/conversations` endpoints list a user's conversations, create or register a conversation, and retrieve its messages. Android sync UI is still pending. Telegram and Android image input work with eligible vision models from OpenRouter and Gemini. Telegram and Android also accept UTF-8 text documents (TXT, Markdown, CSV, JSON, XML, HTML, and LOG) up to 1 MB. PDF, video, and audio understanding are still pending.
+Text chat, provider/model selection, persistent conversations, and memory create/list/edit/delete are implemented. Authenticated `/api/conversations` endpoints list a user's conversations, create or register a conversation, and retrieve its messages. Cloud history keeps full transcripts for the 10 most recently active conversations. Older transcripts are summarized, then their full cloud messages are removed after the summary is safely saved. Android sync downloads full messages for up to 10 recent chats and compact summaries for older chats. Existing offline transcripts on the device are preserved. Android sync UI is still pending. Telegram and Android image input work with eligible vision models from OpenRouter and Gemini. Telegram and Android also accept UTF-8 text documents (TXT, Markdown, CSV, JSON, XML, HTML, and LOG) up to 1 MB. PDF, video, and audio understanding are still pending.
 
 ## Backend setup
 1. Install Node.js 20+.
