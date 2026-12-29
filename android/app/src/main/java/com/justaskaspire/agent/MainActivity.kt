@@ -43,7 +43,7 @@ fun AgentScreen(context: Context) {
     var userId by remember { mutableStateOf(prefs.getString("user", "android-user") ?: "android-user") }
     var provider by remember { mutableStateOf(prefs.getString("provider", "openrouter") ?: "openrouter") }
     var model by remember { mutableStateOf(prefs.getString("model", "") ?: "") }
-    var conversationId by remember { mutableStateOf<String?>(null) }
+    var conversationId by remember { mutableStateOf(prefs.getString("conversationId", null)) }
     var message by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<Uri?>(null) }
     var selectedDocument by remember { mutableStateOf<Uri?>(null) }
@@ -54,7 +54,27 @@ fun AgentScreen(context: Context) {
     var modelMenu by remember { mutableStateOf(false) }
     var providerMenu by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf(listOf<Pair<String,String>>()) }
-    val chat = remember { mutableStateListOf<ChatLine>() }
+    val chat = remember {
+        mutableStateListOf<ChatLine>().apply {
+            val saved = runCatching { JSONArray(prefs.getString("chatTranscript", "[]")) }.getOrNull()
+            if (saved != null) {
+                for (i in 0 until saved.length()) {
+                    val row = saved.optJSONObject(i) ?: continue
+                    val role = row.optString("role")
+                    val text = row.optString("text")
+                    if (role.isNotBlank() && text.isNotBlank()) add(ChatLine(role, text))
+                }
+            }
+        }
+    }
+    LaunchedEffect(chat.size, conversationId) {
+        val saved = JSONArray()
+        chat.forEach { line ->
+            saved.put(JSONObject().put("role", line.role).put("text", line.text))
+        }
+        prefs.edit().putString("chatTranscript", saved.toString())
+            .putString("conversationId", conversationId).apply()
+    }
     val scope = rememberCoroutineScope()
     val client = remember { OkHttpClient() }
     val providers = listOf("openrouter", "cohere", "groq", "cloudflare", "gemini")
@@ -149,6 +169,17 @@ fun AgentScreen(context: Context) {
                     }
                 }
                 item { Text(status, style = MaterialTheme.typography.bodySmall) }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Chat history saved on this device", style = MaterialTheme.typography.labelMedium)
+                        TextButton(onClick = {
+                            chat.clear()
+                            conversationId = null
+                            prefs.edit().remove("chatTranscript").remove("conversationId").apply()
+                            status = "Local chat cleared."
+                        }, enabled = !busy && chat.isNotEmpty()) { Text("Clear chat") }
+                    }
+                }
                 item { Text("Permanent memory", style = MaterialTheme.typography.titleMedium) }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
