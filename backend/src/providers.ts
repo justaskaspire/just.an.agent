@@ -40,7 +40,7 @@ export async function listModels(env: Env, provider: Provider): Promise<ModelInf
     const openRouterZero = provider === "openrouter" &&
       (pricing?.prompt === "0" || pricing?.prompt === 0) &&
       (pricing?.completion === "0" || pricing?.completion === 0);
-    const free = openRouterZero || id.endsWith(":free") || allowlist.includes(id);
+    const free = openRouterZero || (provider === "openrouter" && id.endsWith(":free")) || allowlist.includes(id);
     return {
       id,
       name: String(m.name ?? m.displayName ?? id),
@@ -84,7 +84,7 @@ export async function generate(env: Env, provider: Provider, model: string, mess
   }
 
   if (provider === "cohere") {
-    const history = messages.filter(m => m.role !== "system" && m.role !== "user").map(m => ({
+    const history = messages.filter((m, i) => m.role !== "system" && i < messages.length - 1).map(m => ({
       role: m.role === "assistant" ? "CHATBOT" : "USER", message: m.content
     }));
     const last = [...messages].reverse().find(m => m.role === "user")?.content ?? "";
