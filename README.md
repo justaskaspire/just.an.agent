@@ -14,19 +14,19 @@ Lightweight AI chat through a Telegram bot and a native Android APK. Both client
 - Cloudflare Workers AI
 - Google Gemini
 
-Model discovery uses provider APIs. OpenRouter models with zero prompt and completion pricing are eligible automatically. Other providers require explicit model IDs in the free-model allowlist. This avoids treating every model returned by an API as free. Every chat request checks eligibility again. There is no paid fallback.
+Model discovery uses provider APIs. OpenRouter models with zero prompt and completion pricing are eligible automatically. Groq, Cohere, Cloudflare Workers AI, and Gemini require exact model IDs in `FREE_MODEL_ALLOWLIST`, because their model-list APIs do not prove that a particular account can use a model without charges. Every chat request checks eligibility again. There is no paid fallback. Groq IDs must be models available on the account Free plan. Cohere must use a Trial API key, which is free but rate-limited; a Production key is metered and must not be used with this free-only setup.
 
 Set `FREE_MODEL_ALLOWLIST` to a JSON object, for example:
 ```json
 {
   "openrouter": [],
-  "cohere": ["exact-free-model-id"],
-  "groq": ["exact-free-model-id"],
+  "cohere": [],
+  "groq": ["openai/gpt-oss-20b", "openai/gpt-oss-120b"],
   "cloudflare": ["@cf/vendor/model-name"],
   "gemini": ["gemini-model-id"]
 }
 ```
-Use exact IDs returned by each provider. Keep the allowlist empty until you verify which models your own API key can call without charges.
+Use exact IDs returned by each provider. The Groq examples are current Free-plan text models. Add a Cohere model only after confirming the key is a Trial key in the Cohere dashboard. Keep all other provider lists empty until you verify free access. Never place a Production Cohere key in this free-only deployment.
 
 ## Permanent memory
 D1 stores:

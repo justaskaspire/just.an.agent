@@ -14,13 +14,22 @@ const providerKey = (env: Env, provider: Provider): string | undefined => ({
 export async function listModels(env: Env, provider: Provider): Promise<ModelInfo[]> {
   const key = providerKey(env, provider);
   if (!key) return [];
-  let allowlist: string[] = [];
-  try { allowlist = JSON.parse(env.FREE_MODEL_ALLOWLIST ?? "{}")[provider] ?? []; } catch { allowlist = []; }
+  const defaultFreeModels: Partial<Record<Provider, string[]>> = {
+    // Groq documents these models in its Free-plan rate-limit table.
+    groq: ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]
+  };
+  let allowlist: string[] = defaultFreeModels[provider] ?? [];
+  try {
+    const configured = JSON.parse(env.FREE_MODEL_ALLOWLIST ?? "{}");
+    if (Array.isArray(configured[provider])) allowlist = configured[provider];
+  } catch {
+    // Keep the built-in, narrowly-scoped Groq Free-plan IDs; other providers fail closed.
+  }
   let url = "";
   let headers: Record<string, string> = { Authorization: `Bearer ${key}` };
   if (provider === "openrouter") url = "https://openrouter.ai/api/v1/models";
   if (provider === "groq") url = "https://api.groq.com/openai/v1/models";
-  if (provider === "cohere") url = "https://api.cohere.com/v1/models";
+  if (provider === "cohere") url = "https://api.cohere.com/v1/models?endpoint=chat";
   if (provider === "gemini") {
     url = `https://generativelanguage.googleapis.com/v1beta/models?key=${key}`;
     headers = {};
@@ -36,7 +45,7 @@ export async function listModels(env: Env, provider: Provider): Promise<ModelInf
     provider === "cloudflare" ? body.result ?? [] :
     provider === "cohere" ? body.models ?? body.data ?? [] : body.data ?? [];
   return rows.map((m: any) => {
-    const rawId = String(m.id ?? m.name ?? "");
+    const rawId = String(provider === "cohere" ? (m.name ?? m.id ?? "") : (m.id ?? m.name ?? ""));
     const id = provider === "gemini" ? rawId.replace(/^models\//, "") : rawId;
     const pricing = m.pricing;
     const openRouterZero = provider === "openrouter" &&
