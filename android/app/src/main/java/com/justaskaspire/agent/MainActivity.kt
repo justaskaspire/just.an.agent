@@ -225,7 +225,7 @@ fun AgentScreen(context: Context) {
                         OutlinedButton(onClick = { imagePicker.launch("image/*") }, enabled = !busy) {
                             Text(if (selectedImage == null) "Attach image" else "Change image")
                         }
-                        OutlinedButton(onClick = { documentPicker.launch("text/*") }, enabled = !busy) {
+                        OutlinedButton(onClick = { documentPicker.launch("*/*") }, enabled = !busy) {
                             Text(if (selectedDocument == null) "Attach text file" else "Change file")
                         }
                         if (selectedImage != null || selectedDocument != null) {
