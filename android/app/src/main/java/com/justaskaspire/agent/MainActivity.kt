@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -52,6 +53,8 @@ fun AgentScreen(context: Context) {
     var selectedDocument by remember { mutableStateOf<Uri?>(null) }
     var status by remember { mutableStateOf("Connect to your backend.") }
     var memoryDraft by remember { mutableStateOf("") }
+    var editingMemoryId by remember { mutableStateOf<String?>(null) }
+    var editingMemoryDraft by remember { mutableStateOf("") }
     var memories by remember { mutableStateOf(listOf<Pair<String,String>>()) }
     var busy by remember { mutableStateOf(false) }
     var modelMenu by remember { mutableStateOf(false) }
@@ -181,7 +184,52 @@ fun AgentScreen(context: Context) {
         status = "Synced $imported chats: $fullImported full, $summariesImported summaries. Offline copies are saved."
     }
 
+    LaunchedEffect(apiUrl, authToken, userId) {
+        if (apiUrl.isNotBlank() && authToken.isNotBlank() && userId.isNotBlank()) {
+            delay(1500)
+            runCatching { syncHistory() }
+            while (true) {
+                delay(120000)
+                if (!busy) runCatching { syncHistory() }
+            }
+        }
+    }
+
+
     MaterialTheme {
+        if (editingMemoryId != null) {
+            AlertDialog(
+                onDismissRequest = { editingMemoryId = null },
+                title = { Text("Edit permanent memory") },
+                text = {
+                    OutlinedTextField(
+                        editingMemoryDraft,
+                        { editingMemoryDraft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val id = editingMemoryId ?: return@TextButton
+                        val value = editingMemoryDraft.trim()
+                        if (value.isNotEmpty()) scope.launch {
+                            busy = true
+                            try {
+                                request("/api/memory", JSONObject().put("userId", userId).put("id", id).put("content", value),)
+                                memories = memories.map { if (it.first == id) id to value else it }
+                                editingMemoryId = null
+                                status = "Memory updated permanently."
+                            } catch (e: Exception) { status = e.message ?: "Memory update failed." }
+                            busy = false
+                        }
+                    }, enabled = !busy && editingMemoryDraft.isNotBlank()) { Text("Save") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { editingMemoryId = null }) { Text("Cancel") }
+                }
+            )
+        }
         Scaffold(topBar = { TopAppBar(title = { Text("just.an.agent") }) }) { padding ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
@@ -345,13 +393,34 @@ fun AgentScreen(context: Context) {
                         Column(Modifier.padding(12.dp)) {
                             Text("MEMORY · ${memory.first.take(8)}", style = MaterialTheme.typography.labelSmall)
                             Text(memory.second)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = {
+                                    editingMemoryId = memory.first
+                                    editingMemoryDraft = memory.second
+                                }, enabled = !busy) { Text("Edit") }
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        busy = true
+                                        try {
+                                            request("/api/memory", JSONObject().put("userId", userId).put("id", memory.first))
+                                            memories = memories.filterNot { it.first == memory.first }
+                                            status = "Memory deleted."
+                                        } catch (e: Exception) { status = e.message ?: "Memory deletion failed." }
+                                        busy = false
+                                    }
+                                }, enabled = !busy) { Text("Delete") }
+                            }
                         }
                     }
                 }
                 items(chat) { line ->
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp)) {
-                            Text(line.role.uppercase(), style = MaterialTheme.typography.labelSmall)
+                            Text(when (line.role) {
+                                "context" -> "SAVED CONVERSATION CONTEXT"
+                                "you" -> "YOU"
+                                else -> line.role.uppercase()
+                            }, style = MaterialTheme.typography.labelSmall)
                             Text(line.text)
                         }
                     }
@@ -419,6 +488,8 @@ fun AgentScreen(context: Context) {
                                 status = "Using ${result.optString("provider")} / ${result.optString("model")}"
                                 selectedImage = null
                                 selectedDocument = null
+                                saveCurrentChat()
+                                runCatching { syncHistory() }
                             } catch (e: Exception) {
                                 chat.add(ChatLine("error", e.message ?: "Request failed"))
                             }
