@@ -89,6 +89,21 @@ async function telegramApi(env: Env, method: string, payload: unknown) {
   return data.result;
 }
 
+async function sendModelPage(env: Env, chatId: number|string, userId: string, provider: Provider, page: number) {
+  const totalRow=await env.DB.prepare("SELECT COUNT(*) AS total FROM model_choices WHERE user_id=? AND provider=?")
+    .bind(userId,provider).first<{total:number}>();
+  const total=Number(totalRow?.total ?? 0), pageSize=8, pages=Math.max(1,Math.ceil(total/pageSize));
+  const current=Math.min(Math.max(0,page),pages-1);
+  const rows=await env.DB.prepare("SELECT token,model FROM model_choices WHERE user_id=? AND provider=? ORDER BY model LIMIT ? OFFSET ?")
+    .bind(userId,provider,pageSize,current*pageSize).all<{token:string;model:string}>();
+  const keyboard=rows.results.map(row=>[{text:row.model.slice(0,55),callback_data:`model:${row.token}`}]);
+  const navigation=[];
+  if(current>0) navigation.push({text:"Previous",callback_data:`page:${provider}:${current-1}`});
+  if(current<pages-1) navigation.push({text:"Next",callback_data:`page:${provider}:${current+1}`});
+  if(navigation.length) keyboard.push(navigation);
+  await telegramApi(env,"sendMessage",{chat_id:chatId,text:`Free models for ${provider} (page ${current+1}/${pages}). Select one:`,reply_markup:{inline_keyboard:keyboard}});
+}
+
 async function telegram(request: Request, env: Env) {
   if (!env.TELEGRAM_BOT_TOKEN) return response({error:"Telegram bot token missing"},503);
   const secret=request.headers.get("x-telegram-bot-api-secret-token");
@@ -103,7 +118,12 @@ async function telegram(request: Request, env: Env) {
     await ensureUser(env,userId,from);
     await telegramApi(env,"answerCallbackQuery",{callback_query_id:callback.id});
     if (!chatId) return response({ok:true});
-    if (data.startsWith("provider:")) {
+    if (data.startsWith("page:")) {
+      const parts=data.split(":");
+      const provider=parts[1];
+      const page=Number(parts[2]);
+      if(validProvider(provider) && Number.isInteger(page) && page>=0) await sendModelPage(env,chatId,userId,provider,page);
+    } else if (data.startsWith("provider:")) {
       const provider=data.slice(9);
       if (!validProvider(provider)) return response({ok:true});
       try {
@@ -111,15 +131,13 @@ async function telegram(request: Request, env: Env) {
         if (!models.length) {
           await telegramApi(env,"sendMessage",{chat_id:chatId,text:`No verified free models found for ${provider}. Check its API key and free-model allowlist.`});
         } else {
-          await env.DB.prepare("DELETE FROM model_choices WHERE user_id=?").bind(userId).run();
-          const rows=[];
-          for (const m of models.slice(0,40)) {
+          await env.DB.prepare("DELETE FROM model_choices WHERE user_id=? AND provider=?").bind(userId,provider).run();
+          for (const m of models) {
             const token=crypto.randomUUID().replace(/-/g,"").slice(0,10);
             await env.DB.prepare("INSERT INTO model_choices (token,user_id,provider,model) VALUES (?,?,?,?)")
               .bind(token,userId,provider,m.id).run();
-            rows.push([{text:m.name.slice(0,55),callback_data:`model:${token}`}]);
           }
-          await telegramApi(env,"sendMessage",{chat_id:chatId,text:`Free models for ${provider}. Select one:`,reply_markup:{inline_keyboard:rows}});
+          await sendModelPage(env,chatId,userId,provider,0);
         }
       } catch(e) {
         await telegramApi(env,"sendMessage",{chat_id:chatId,text:`Model lookup failed: ${e instanceof Error?e.message:"unknown error"}`});
