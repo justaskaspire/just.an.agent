@@ -49,6 +49,7 @@ Memory survives Worker restarts. Telegram and Android share memory when configur
 - `/save <text>`
 - `/forget <memory-id>`
 - `/edit <memory-id> | <new text>`
+- `/history`, browse and resume recent conversations
 - `/new`
 
 Text chat, provider/model selection, persistent conversations, and memory create/list/edit/delete are implemented. Telegram `/history` lets you browse and resume recent conversations. Authenticated conversation APIs paginate the complete conversation list and return archived summaries with message history. The 10 most recently active conversations retain full cloud transcripts. Older conversations receive compact summaries. The backend processes at most one archive per chat request and never deletes message rows unless a non-empty summary was saved successfully. Reopened conversations receive their saved summary as model context, and new messages are folded into that summary if the conversation is archived again. Android keeps local transcripts offline, syncs all history pages after chat activity, and refreshes shared history in the foreground every two minutes. Android memory controls support viewing, adding, editing, and deleting permanent memories. Telegram and Android image input work with eligible vision models from OpenRouter and Gemini. Telegram and Android also accept UTF-8 text documents (TXT, Markdown, CSV, JSON, XML, HTML, and LOG) up to 1 MB. PDF, video, and audio understanding are still pending.
@@ -57,8 +58,8 @@ Text chat, provider/model selection, persistent conversations, and memory create
 1. Install Node.js 20+.
 2. From `backend/`, run `npm install`.
 3. Create a Cloudflare D1 database named `just-an-agent-memory`.
-4. Put its ID in `backend/wrangler.toml`.
-5. Replace the placeholder D1 database ID in `backend/wrangler.toml` with the UUID of this database. From `backend/`, apply migrations with `npx wrangler d1 migrations apply just-an-agent-memory --remote`. Migration 0004 is covered by SQLite regression tests in CI. The remote migration is not applied until the real database ID is configured.
+4. Replace the placeholder D1 database ID in `backend/wrangler.toml` with the UUID of this database.
+5. From `backend/`, apply migrations with `npx wrangler d1 migrations apply just-an-agent-memory --remote`. Migration 0004 is covered by SQLite regression tests in CI. The remote migration is not applied until the real database ID is configured.
 6. Configure Worker secrets:
    - `TELEGRAM_BOT_TOKEN`
    - `TELEGRAM_WEBHOOK_SECRET`
