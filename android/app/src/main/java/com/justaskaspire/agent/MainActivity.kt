@@ -138,6 +138,9 @@ fun AgentScreen(context: Context) {
     val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         selectedDocument = uri
     }
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        selectedAudio = uri
+    }
 
     fun saveSettings() {
         prefs.edit().putString("url", apiUrl.trim().trimEnd('/'))
