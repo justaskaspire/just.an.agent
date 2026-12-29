@@ -30,12 +30,13 @@ async function saveSettings(env: Env, userId: string, provider: Provider, model:
 
 async function getOrCreateConversation(env: Env, userId: string, client: string) {
   const current = await env.DB.prepare(
-    "SELECT id FROM conversations WHERE user_id=? AND client=? ORDER BY updated_at DESC LIMIT 1"
-  ).bind(userId, client).first<{id:string}>();
-  if (current) return current.id;
-  const id = crypto.randomUUID();
-  await env.DB.prepare("INSERT INTO conversations (id,user_id,client) VALUES (?,?,?)")
-    .bind(id,userId,client).run();
+    "SELECT conversation_id FROM active_conversations WHERE user_id=? AND client=?"
+  ).bind(userId,client).first<{conversation_id:string}>();
+  if (current) return current.conversation_id;
+  const id=crypto.randomUUID();
+  await env.DB.prepare("INSERT INTO conversations (id,user_id,client) VALUES (?,?,?)").bind(id,userId,client).run();
+  await env.DB.prepare("INSERT INTO active_conversations (user_id,client,conversation_id) VALUES (?,?,?)")
+    .bind(userId,client,id).run();
   return id;
 }
 
@@ -176,6 +177,9 @@ async function telegram(request: Request, env: Env) {
   if (text==="/new") {
     const id=crypto.randomUUID();
     await env.DB.prepare("INSERT INTO conversations (id,user_id,client) VALUES (?,?,?)").bind(id,userId,"telegram").run();
+    await env.DB.prepare(`INSERT INTO active_conversations (user_id,client,conversation_id)
+      VALUES (?,?,?) ON CONFLICT(user_id,client) DO UPDATE SET
+      conversation_id=excluded.conversation_id, updated_at=CURRENT_TIMESTAMP`).bind(userId,"telegram",id).run();
     await send("Started a new conversation. Your saved memories remain available.");
     return response({ok:true});
   }
