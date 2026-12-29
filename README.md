@@ -1,29 +1,84 @@
 # just.an.agent
 
-A lightweight multimodal AI chat system with a Telegram bot and a native Android app.
+Lightweight AI chat through a Telegram bot and a native Android APK. Both clients use one Cloudflare backend and persistent D1 storage.
 
-## Interfaces
-- Telegram bot
-- Native Android APK (Kotlin + Jetpack Compose)
-
-## Backend
-Cloudflare Workers + D1. Both clients use the same API and persistent memory store.
+## Clients
+- Telegram bot with inline provider and model selection.
+- Native Android app built with Kotlin and Jetpack Compose.
+- Shared backend API and durable conversation storage.
 
 ## AI providers
-OpenRouter, Cohere, Groq, Cloudflare Workers AI, and Google Gemini.
-Provider keys are server-side secrets. Model discovery is dynamic where provider APIs support it. The app and bot only show models classified as free by provider metadata or an explicit administrator allowlist. No paid fallback.
+- OpenRouter
+- Cohere
+- Groq
+- Cloudflare Workers AI
+- Google Gemini
 
-## Memory
-D1 stores conversation messages and durable user memories. Memory persists across restarts and is shared between Telegram and Android when both clients use the same account identity. Users can inspect, add, and delete saved memories.
+Model discovery uses provider APIs. OpenRouter models with zero prompt and completion pricing are eligible automatically. Other providers require explicit model IDs in the free-model allowlist. This avoids treating every model returned by an API as free. Every chat request checks eligibility again. There is no paid fallback.
 
-## Current status
-Initial foundation. Authentication, provider adapters, media processing, Android UI, and deployment configuration are being built in stages.
+Set `FREE_MODEL_ALLOWLIST` to a JSON object, for example:
+```json
+{
+  "openrouter": [],
+  "cohere": ["exact-free-model-id"],
+  "groq": ["exact-free-model-id"],
+  "cloudflare": ["@cf/vendor/model-name"],
+  "gemini": ["gemini-model-id"]
+}
+```
+Use exact IDs returned by each provider. Keep the allowlist empty until you verify which models your own API key can call without charges.
 
-## Local backend setup
-1. Install Node.js 20+ and npm.
-2. Run `npm install`.
-3. Create a D1 database and apply `migrations/0001_initial.sql`.
-4. Set Worker secrets: `TELEGRAM_BOT_TOKEN`, provider API keys, and `APP_AUTH_SECRET`.
-5. Configure `wrangler.toml`, then run `npm run dev`.
+## Permanent memory
+D1 stores:
+- User memories
+- Full conversation messages
+- Conversation records
+- Provider/model settings
+- Active conversation per client
+- Short-lived model-selection tokens for Telegram
 
-Never put API keys in Android source code.
+Memory survives Worker restarts. Telegram and Android share memory when configured with the same internal user ID. Telegram identities are currently stored as `tg:<telegram-user-id>`. Android account linking is not implemented yet.
+
+## Telegram commands
+- `/start` or `/help`
+- `/models`
+- `/model`
+- `/memory`
+- `/save <text>`
+- `/forget <memory-id>`
+- `/new`
+
+Text chat and provider/model selection are implemented. Photo, video, audio, and document understanding are still pending.
+
+## Backend setup
+1. Install Node.js 20+.
+2. From `backend/`, run `npm install`.
+3. Create a Cloudflare D1 database named `just-an-agent-memory`.
+4. Put its ID in `backend/wrangler.toml`.
+5. From `backend/`, apply migrations with `npx wrangler d1 migrations apply just-an-agent-memory --remote`.
+6. Configure Worker secrets:
+   - `TELEGRAM_BOT_TOKEN`
+   - `TELEGRAM_WEBHOOK_SECRET`
+   - `APP_AUTH_SECRET`
+   - `OPENROUTER_API_KEY`
+   - `COHERE_API_KEY`
+   - `GROQ_API_KEY`
+   - `CLOUDFLARE_API_TOKEN`
+   - `GEMINI_API_KEY`
+   - `FREE_MODEL_ALLOWLIST`
+7. Set `CLOUDFLARE_ACCOUNT_ID` as a Worker variable.
+8. Deploy with `npm run deploy`.
+9. Set the Telegram webhook to `https://<worker-domain>/telegram/webhook` and pass the same webhook secret as Telegram's `secret_token`.
+
+For local development, use `npm run dev`. Never commit API keys.
+
+## Android build
+Open the `android/` directory in Android Studio, or use the GitHub Actions workflow. The workflow builds a debug APK and uploads it as an artifact.
+
+The Android app currently supports backend connection, free model discovery, provider selection, text chat, and persisted conversation IDs. File and media uploads are pending.
+
+## Security status
+The current Android API uses a shared bearer secret for the first private test build. Do not distribute the APK publicly with this authentication design. Per-user Android authentication and account linking must be completed before public release.
+
+## Project status
+Active development on `feature/agent-v1`. Do not deploy or merge to `main` until the backend, Android client, authentication, and media flows pass tests.
