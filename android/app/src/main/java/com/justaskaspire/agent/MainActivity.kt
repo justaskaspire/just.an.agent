@@ -298,8 +298,14 @@ fun AgentScreen(context: Context) {
                             }
                         }, enabled = !busy && telegramId.isNotBlank() && loginCode.length == 6) { Text("Verify and sign in") }
                         OutlinedButton(onClick = {
-                            authToken = ""; userId = ""; prefs.edit().remove("token").remove("user").apply()
-                            status = "Signed out."
+                            scope.launch {
+                                busy = true
+                                runCatching { request("/api/auth/logout", JSONObject()) }
+                                authToken = ""; userId = ""
+                                prefs.edit().remove("token").remove("user").apply()
+                                status = "Signed out. Server session revoked."
+                                busy = false
+                            }
                         }, enabled = !busy && authToken.isNotBlank()) { Text("Sign out") }
                     }
                 }
