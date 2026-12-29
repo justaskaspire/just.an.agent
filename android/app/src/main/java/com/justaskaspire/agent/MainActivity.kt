@@ -197,6 +197,10 @@ fun AgentScreen(context: Context) {
                 ?: "Conversation"
             val entry = SavedChat(id, title, lines)
             if (existingIndex >= 0) savedChats[existingIndex] = entry else savedChats.add(entry)
+            if (id == conversationId) {
+                chat.clear()
+                chat.addAll(entry.lines)
+            }
             imported++
         }
         persistChats()
