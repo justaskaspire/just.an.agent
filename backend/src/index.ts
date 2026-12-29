@@ -72,7 +72,7 @@ async function runChat(env: Env, userId: string, conversationId: string, text: s
 async function archiveOlderConversations(env: Env, userId: string, provider: Provider, model: string) {
   // Process at most one eligible conversation per chat request to protect latency and free quotas.
   // Never remove transcript rows until a non-empty summary has been persisted successfully.
-  const older = await env.DB.prepare(\`
+  const older = await env.DB.prepare(`
     SELECT c.id,c.summary
     FROM conversations c
     WHERE c.user_id=?
@@ -91,14 +91,14 @@ async function archiveOlderConversations(env: Env, userId: string, provider: Pro
       c.updated_at
     ) DESC, c.id ASC
     LIMIT 1
-  \`).bind(userId,userId).first<{id:string;summary:string|null}>();
+  `).bind(userId,userId).first<{id:string;summary:string|null}>();
   if (!older) return;
 
   const rows = await env.DB.prepare(
     "SELECT role,content FROM messages WHERE conversation_id=? ORDER BY created_at ASC,id ASC LIMIT 1000"
   ).bind(older.id).all<{role:string;content:string}>();
   if (!rows.results.length) return;
-  const transcript = rows.results.map(m => \`\${m.role}: \${m.content}\`).join("\n").slice(-18000);
+  const transcript = rows.results.map(m => `${m.role}: ${m.content}`).join("\n").slice(-18000);
   const prompt = [
     "Update the durable context summary of this conversation.",
     "Preserve goals, preferences, constraints, decisions, project names, unresolved tasks, and important facts.",
