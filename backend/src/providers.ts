@@ -23,7 +23,9 @@ export async function listModels(env: Env, provider: Provider): Promise<ModelInf
   let allowlist: string[] = defaultFreeModels[provider] ?? [];
   try {
     const configured = JSON.parse(env.FREE_MODEL_ALLOWLIST ?? "{}");
-    if (Array.isArray(configured[provider])) allowlist = configured[provider];
+    if (Array.isArray(configured[provider])) {
+      allowlist = [...new Set([...allowlist, ...configured[provider]])];
+    }
   } catch {
     // Keep built-in Groq IDs; other providers remain fail-closed.
   }
