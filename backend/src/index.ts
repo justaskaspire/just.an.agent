@@ -117,7 +117,8 @@ async function sendModelPage(env: Env, chatId: number|string, userId: string, pr
 
 async function downloadTelegramImage(env: Env, fileId: string) {
   const file:any=await telegramApi(env,"getFile",{file_id:fileId});
-  if (!file.file_path) throw new Error("Telegram did not return an image file path.");\n  if (Number(file.file_size ?? 0)>8*1024*1024) throw new Error("Image is larger than the 8 MB processing limit.");
+  if (!file.file_path) throw new Error("Telegram did not return an image file path.");
+  if (Number(file.file_size ?? 0)>8*1024*1024) throw new Error("Image is larger than the 8 MB processing limit.");
   const download=await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${file.file_path}`);
   if (!download.ok) throw new Error(`Telegram image download failed: HTTP ${download.status}`);
   const bytes=new Uint8Array(await download.arrayBuffer());
@@ -257,7 +258,8 @@ async function telegram(request: Request, env: Env) {
       const largest=msg.photo[msg.photo.length-1];
       imageDataUrl=await downloadTelegramImage(env,String(largest.file_id));
     }
-    const prompt=text || "Please describe this image.";\n    const answer=await runChat(env,userId,conversationId,prompt,setting.provider,setting.model,imageDataUrl);
+    const prompt=text || "Please describe this image.";
+    const answer=await runChat(env,userId,conversationId,prompt,setting.provider,setting.model,imageDataUrl);
     await send(answer || "The model returned an empty response.");
   } catch(error) {
     await send(`AI request failed. Provider: ${setting.provider}. Model: ${setting.model}. Error: ${error instanceof Error?error.message:"unknown"}`);
