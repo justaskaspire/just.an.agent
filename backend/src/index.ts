@@ -399,10 +399,13 @@ export default {
         if (request.method==="GET") {
           const userId=String(url.searchParams.get("userId") ?? "").slice(0,128);
           if (!userId) return response({error:"userId is required"},400);
+          const limit=Math.min(200,Math.max(1,Number(url.searchParams.get("limit") ?? 100) || 100));
+          const offset=Math.max(0,Number(url.searchParams.get("offset") ?? 0) || 0);
           const rows=await env.DB.prepare(
-            "SELECT c.id,c.client,c.title,c.summary,c.archived_at,c.created_at,c.updated_at,COUNT(m.id) AS message_count,MAX(m.created_at) AS last_message_at FROM conversations c LEFT JOIN messages m ON m.conversation_id=c.id WHERE c.user_id=? GROUP BY c.id ORDER BY COALESCE(MAX(m.created_at),c.updated_at) DESC LIMIT 200"
-          ).bind(userId).all();
-          return response({conversations:rows.results});
+            "SELECT c.id,c.client,c.title,c.summary,c.archived_at,c.created_at,c.updated_at,COUNT(m.id) AS message_count,MAX(m.created_at) AS last_message_at FROM conversations c LEFT JOIN messages m ON m.conversation_id=c.id WHERE c.user_id=? GROUP BY c.id ORDER BY COALESCE(MAX(m.created_at),c.updated_at) DESC,c.id ASC LIMIT ? OFFSET ?"
+          ).bind(userId,limit+1,offset).all();
+          const conversations=rows.results.slice(0,limit);
+          return response({conversations,hasMore:rows.results.length>limit,limit,offset});
         }
         const body=await readJson(request);
         const userId=String(body.userId ?? "").slice(0,128);
