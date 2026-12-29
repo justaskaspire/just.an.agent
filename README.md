@@ -37,7 +37,7 @@ D1 stores:
 - Active conversation per client
 - Short-lived model-selection tokens for Telegram
 
-Memory survives Worker restarts. Telegram and Android share memory when configured with the same internal user ID. Telegram identities are currently stored as `tg:<telegram-user-id>`. Android account linking is not implemented yet.
+Memory survives Worker restarts. Telegram and Android share memory when configured with the same internal user ID. Telegram identities are stored as `tg:<telegram-user-id>`. Use `/id` in Telegram and enter the returned ID in Android to use the same persistent memory and conversation account.
 
 ## Telegram commands
 - `/start` or `/help`
@@ -48,7 +48,7 @@ Memory survives Worker restarts. Telegram and Android share memory when configur
 - `/forget <memory-id>`
 - `/new`
 
-Text chat and provider/model selection are implemented. Photo, video, audio, and document understanding are still pending.
+Text chat, provider/model selection, persistent conversations, and memory create/list/edit/delete are implemented. Photo, video, audio, and document understanding are still pending.
 
 ## Backend setup
 1. Install Node.js 20+.
