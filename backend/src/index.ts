@@ -3,11 +3,17 @@ import { addMemory, deleteMemory, ensureUser, getMemories, loadHistory, saveMess
 import { generate, listModels } from "./providers";
 
 const providers: Provider[] = ["openrouter", "cohere", "groq", "cloudflare", "gemini"];
-const response = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
-  status, headers: { "content-type": "application/json", "access-control-allow-origin": "*",
-    "access-control-allow-headers": "content-type, authorization", "access-control-allow-methods": "GET,POST,DELETE,OPTIONS" }
-});
-const readJson = async (r: Request) => r.json() as Promise<any>;
+const cors = {
+  "content-type": "application/json",
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "content-type, authorization",
+  "access-control-allow-methods": "GET,POST,DELETE,OPTIONS"
+};
+const response = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: cors });
+const readJson = async (request: Request) => request.json() as Promise<any>;
+const validProvider = (value: unknown): value is Provider =>
+  typeof value === "string" && providers.includes(value as Provider);
 
 function authorized(request: Request, env: Env) {
   const expected = env.APP_AUTH_SECRET;
@@ -15,101 +21,190 @@ function authorized(request: Request, env: Env) {
   return !!expected && !!supplied && supplied === expected;
 }
 
-async function handleChat(request: Request, env: Env) {
-  if (!authorized(request, env)) return response({ error: "Unauthorized" }, 401);
-  const body = await readJson(request);
-  const userId = String(body.userId ?? "").slice(0, 128);
-  const conversationId = String(body.conversationId ?? crypto.randomUUID()).slice(0, 128);
-  const text = String(body.message ?? "").trim();
-  if (!userId || !text || text.length > 12000) return response({ error: "userId and message (max 12000 chars) are required" }, 400);
-  await ensureUser(env, userId);
-  await env.DB.prepare("INSERT OR IGNORE INTO conversations (id,user_id,client) VALUES (?,?,?)")
-    .bind(conversationId, userId, String(body.client ?? "android").slice(0, 20)).run();
+async function saveSettings(env: Env, userId: string, provider: Provider, model: string) {
+  await env.DB.prepare(`INSERT INTO user_settings (user_id,provider,model)
+    VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET
+    provider=excluded.provider, model=excluded.model, updated_at=CURRENT_TIMESTAMP`)
+    .bind(userId, provider, model).run();
+}
 
-  const provider = providers.includes(body.provider) ? body.provider as Provider : "openrouter";
-  const setting = await env.DB.prepare("SELECT provider,model FROM user_settings WHERE user_id=?").bind(userId).first<any>();
-  const chosenProvider = body.provider && providers.includes(body.provider) ? provider : (setting?.provider ?? provider);
-  const model = String(body.model ?? setting?.model ?? "");
-  if (!model) return response({ error: "Select a model first", code: "MODEL_REQUIRED" }, 400);
+async function getOrCreateConversation(env: Env, userId: string, client: string) {
+  const current = await env.DB.prepare(
+    "SELECT id FROM conversations WHERE user_id=? AND client=? ORDER BY updated_at DESC LIMIT 1"
+  ).bind(userId, client).first<{id:string}>();
+  if (current) return current.id;
+  const id = crypto.randomUUID();
+  await env.DB.prepare("INSERT INTO conversations (id,user_id,client) VALUES (?,?,?)")
+    .bind(id,userId,client).run();
+  return id;
+}
 
-  const memories = await getMemories(env, userId) as any[];
-  const history = await loadHistory(env, conversationId);
+async function runChat(env: Env, userId: string, conversationId: string, text: string, provider: Provider, model: string) {
+  const memories = await getMemories(env,userId) as any[];
+  const history = await loadHistory(env,conversationId);
   const system = "You are a helpful multimodal chat assistant. Use saved memory only when relevant. Saved user memory:\n" +
     memories.map(m => `- ${m.content}`).join("\n");
-  const messages: ChatMessage[] = [{ role: "system", content: system }, ...history, { role: "user", content: text }];
-  await saveMessage(env, conversationId, "user", text);
+  const messages: ChatMessage[] = [{role:"system",content:system},...history,{role:"user",content:text}];
+  await saveMessage(env,conversationId,"user",text);
+  const answer = await generate(env,provider,model,messages);
+  await saveMessage(env,conversationId,"assistant",answer,provider,model);
+  await env.DB.prepare("UPDATE conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(conversationId).run();
+  return answer;
+}
+
+async function handleChat(request: Request, env: Env) {
+  if (!authorized(request,env)) return response({error:"Unauthorized"},401);
+  const body = await readJson(request);
+  const userId = String(body.userId ?? "").slice(0,128);
+  const text = String(body.message ?? "").trim();
+  if (!userId || !text || text.length>12000) return response({error:"userId and message (max 12000 chars) are required"},400);
+  await ensureUser(env,userId);
+  const provider = validProvider(body.provider) ? body.provider : null;
+  const setting = await env.DB.prepare("SELECT provider,model FROM user_settings WHERE user_id=?").bind(userId).first<any>();
+  const chosenProvider = provider ?? (validProvider(setting?.provider) ? setting.provider : "openrouter");
+  const model = String(body.model ?? setting?.model ?? "");
+  if (!model) return response({error:"Select a model first",code:"MODEL_REQUIRED"},400);
+  const conversationId = String(body.conversationId ?? await getOrCreateConversation(env,userId,String(body.client ?? "android").slice(0,20)));
+  const owned = await env.DB.prepare("SELECT id FROM conversations WHERE id=? AND user_id=?").bind(conversationId,userId).first();
+  if (!owned) return response({error:"Conversation not found"},404);
   try {
-    const answer = await generate(env, chosenProvider, model, messages);
-    await saveMessage(env, conversationId, "assistant", answer, chosenProvider, model);
-    await env.DB.prepare("UPDATE conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(conversationId).run();
-    return response({ answer, conversationId, provider: chosenProvider, model });
-  } catch (error) {
-    return response({ error: error instanceof Error ? error.message : "Provider request failed", provider: chosenProvider, model }, 502);
+    const answer = await runChat(env,userId,conversationId,text,chosenProvider,model);
+    return response({answer,conversationId,provider:chosenProvider,model});
+  } catch(error) {
+    return response({error:error instanceof Error?error.message:"Provider request failed",provider:chosenProvider,model},502);
   }
+}
+
+async function telegramApi(env: Env, method: string, payload: unknown) {
+  const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)
+  });
+  const data:any = await r.json();
+  if (!r.ok || !data.ok) throw new Error(data.description ?? `Telegram HTTP ${r.status}`);
+  return data.result;
 }
 
 async function telegram(request: Request, env: Env) {
-  if (!env.TELEGRAM_BOT_TOKEN) return response({ error: "Telegram bot token missing" }, 503);
-  const secret = request.headers.get("x-telegram-bot-api-secret-token");
-  if (env.TELEGRAM_WEBHOOK_SECRET && secret !== env.TELEGRAM_WEBHOOK_SECRET) return response({ error: "Forbidden" }, 403);
-  const update = await readJson(request);
-  const msg = update.message;
-  if (!msg?.chat?.id || !msg?.text) return response({ ok: true });
-  const chatId = String(msg.chat.id), userId = `tg:${msg.from?.id ?? chatId}`;
-  await ensureUser(env, userId, String(msg.from?.id ?? chatId));
-  const send = async (text: string, keyboard?: any) => fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text, ...(keyboard ? { reply_markup: keyboard } : {}) })
+  if (!env.TELEGRAM_BOT_TOKEN) return response({error:"Telegram bot token missing"},503);
+  const secret=request.headers.get("x-telegram-bot-api-secret-token");
+  if (!env.TELEGRAM_WEBHOOK_SECRET || secret!==env.TELEGRAM_WEBHOOK_SECRET) return response({error:"Forbidden"},403);
+  const update=await readJson(request);
+  const callback=update.callback_query;
+  if (callback) {
+    const from=String(callback.from?.id ?? "");
+    const chatId=callback.message?.chat?.id;
+    const data=String(callback.data ?? "");
+    const userId=`tg:${from}`;
+    await ensureUser(env,userId,from);
+    await telegramApi(env,"answerCallbackQuery",{callback_query_id:callback.id});
+    if (!chatId) return response({ok:true});
+    if (data.startsWith("provider:")) {
+      const provider=data.slice(9);
+      if (!validProvider(provider)) return response({ok:true});
+      try {
+        const models=await listModels(env,provider);
+        if (!models.length) {
+          await telegramApi(env,"sendMessage",{chat_id:chatId,text:`No verified free models found for ${provider}. Check its API key and free-model allowlist.`});
+        } else {
+          const rows=models.slice(0,60).map(m=>[{text:m.name.slice(0,55),callback_data:`model:${provider}:${m.id}`}]);
+          await telegramApi(env,"sendMessage",{chat_id:chatId,text:`Free models for ${provider}. Select one:`,reply_markup:{inline_keyboard:rows}});
+        }
+      } catch(e) {
+        await telegramApi(env,"sendMessage",{chat_id:chatId,text:`Model lookup failed: ${e instanceof Error?e.message:"unknown error"}`});
+      }
+    } else if (data.startsWith("model:")) {
+      const parts=data.split(":");
+      const provider=parts[1];
+      const model=parts.slice(2).join(":");
+      if (validProvider(provider) && model) {
+        await saveSettings(env,userId,provider,model);
+        await telegramApi(env,"sendMessage",{chat_id:chatId,text:`Selected model:\nProvider: ${provider}\nModel: ${model}\n\nSend a message to chat.`});
+      }
+    }
+    return response({ok:true});
+  }
+
+  const msg=update.message;
+  if (!msg?.chat?.id || !msg?.from?.id) return response({ok:true});
+  const chatId=msg.chat.id, userId=`tg:${msg.from.id}`;
+  await ensureUser(env,userId,String(msg.from.id));
+  const text=String(msg.text ?? "").trim();
+  const send=async (value:string,keyboard?:unknown)=>telegramApi(env,"sendMessage",{
+    chat_id:chatId,text:value,...(keyboard?{reply_markup:keyboard}:{})
   });
-  const text = String(msg.text).trim();
-  if (text === "/start" || text === "/help") {
-    await send("Welcome to just.an.agent.\n\nCommands:\n/models - choose a free AI model\n/memory - view saved memories\n/save <text> - save a memory\n/forget <id> - delete a memory\n/new - start a new chat");
-    return response({ ok: true });
+  if (!text) {
+    if (msg.photo || msg.video || msg.document) await send("Media upload support is being added. Text chat works now.");
+    return response({ok:true});
   }
-  if (text === "/models") {
-    await send("Choose a provider:", { inline_keyboard: providers.map(p => [{ text: p, callback_data: `provider:${p}` }]) });
-    return response({ ok: true });
+  if (text==="/start" || text==="/help") {
+    await send("Welcome to just.an.agent.\n\n/models, choose a free model\n/model, show selected model\n/memory, list saved memories\n/save <text>, save permanent memory\n/forget <id>, delete memory\n/new, start a new conversation");
+    return response({ok:true});
   }
-  if (text === "/memory") {
-    const rows = await getMemories(env, userId) as any[];
-    await send(rows.length ? rows.map(m => `${m.id}: ${m.content}`).join("\n\n") : "No saved memories.");
-    return response({ ok: true });
+  if (text==="/models") {
+    await send("Choose a provider:",{inline_keyboard:providers.map(p=>[{text:p,callback_data:`provider:${p}`}])});
+    return response({ok:true});
+  }
+  if (text==="/model") {
+    const s=await env.DB.prepare("SELECT provider,model FROM user_settings WHERE user_id=?").bind(userId).first<any>();
+    await send(s?.model?`Current model: ${s.provider} / ${s.model}`:"No model selected. Use /models.");
+    return response({ok:true});
+  }
+  if (text==="/memory") {
+    const rows=await getMemories(env,userId) as any[];
+    await send(rows.length?rows.map(m=>`${m.id}: ${m.content}`).join("\n\n"):"No saved memories.");
+    return response({ok:true});
   }
   if (text.startsWith("/save ")) {
-    const id = await addMemory(env, userId, text.slice(6));
-    await send(`Saved permanently. ID: ${id}`);
-    return response({ ok: true });
+    const value=text.slice(6).trim();
+    if (!value) await send("Usage: /save your memory");
+    else await send(`Saved permanently. ID: ${await addMemory(env,userId,value)}`);
+    return response({ok:true});
   }
   if (text.startsWith("/forget ")) {
-    const ok = await deleteMemory(env, userId, text.slice(8).trim());
-    await send(ok ? "Memory deleted." : "Memory not found.");
-    return response({ ok: true });
+    await send(await deleteMemory(env,userId,text.slice(8).trim())?"Memory deleted.":"Memory not found.");
+    return response({ok:true});
   }
-  if (text === "/new") {
-    await send("New conversation started. Send your next message.");
-    return response({ ok: true });
+  if (text==="/new") {
+    const id=crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO conversations (id,user_id,client) VALUES (?,?,?)").bind(id,userId,"telegram").run();
+    await send("Started a new conversation. Your saved memories remain available.");
+    return response({ok:true});
   }
-  await send("Chat endpoint is ready for model selection. Use /models first.");
-  return response({ ok: true });
+
+  const setting=await env.DB.prepare("SELECT provider,model FROM user_settings WHERE user_id=?").bind(userId).first<any>();
+  if (!setting?.model || !validProvider(setting.provider)) {
+    await send("Choose a free AI model first with /models.");
+    return response({ok:true});
+  }
+  await telegramApi(env,"sendChatAction",{chat_id:chatId,action:"typing"});
+  try {
+    const conversationId=await getOrCreateConversation(env,userId,"telegram");
+    const answer=await runChat(env,userId,conversationId,text,setting.provider,setting.model);
+    await send(answer || "The model returned an empty response.");
+  } catch(error) {
+    await send(`AI request failed. Provider: ${setting.provider}. Model: ${setting.model}. Error: ${error instanceof Error?error.message:"unknown"}`);
+  }
+  return response({ok:true});
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    if (request.method === "OPTIONS") return response({});
-    const url = new URL(request.url);
+  async fetch(request:Request,env:Env):Promise<Response> {
+    if (request.method==="OPTIONS") return response({});
+    const url=new URL(request.url);
     try {
-      if (url.pathname === "/health") return response({ ok: true, service: "just.an.agent-api" });
-      if (url.pathname === "/api/providers") return response({ providers });
-      if (url.pathname.startsWith("/api/models/")) {
-        const provider = url.pathname.split("/").pop() as Provider;
-        if (!providers.includes(provider)) return response({ error: "Unknown provider" }, 404);
-        return response({ models: await listModels(env, provider) });
+      if (url.pathname==="/health") return response({ok:true,service:"just.an.agent-api"});
+      if (url.pathname==="/api/providers") return response({providers});
+      if (url.pathname==="/api/models" && request.method==="GET") {
+        if (!authorized(request,env)) return response({error:"Unauthorized"},401);
+        const provider=url.searchParams.get("provider") as Provider;
+        if (!validProvider(provider)) return response({error:"Unknown provider"},400);
+        return response({models:await listModels(env,provider)});
       }
-      if (url.pathname === "/api/chat" && request.method === "POST") return handleChat(request, env);
-      if (url.pathname === "/telegram/webhook" && request.method === "POST") return telegram(request, env);
-      return response({ error: "Not found" }, 404);
-    } catch (error) {
-      return response({ error: error instanceof Error ? error.message : "Internal error" }, 500);
+      if (url.pathname==="/api/chat" && request.method==="POST") return handleChat(request,env);
+      if (url.pathname==="/telegram/webhook" && request.method==="POST") return telegram(request,env);
+      return response({error:"Not found"},404);
+    } catch(error) {
+      return response({error:error instanceof Error?error.message:"Internal error"},500);
     }
   }
 };
