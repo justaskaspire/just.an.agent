@@ -9,5 +9,5 @@ FREE_ONLY = "true"
 [[d1_databases]]
 binding = "DB"
 database_name = "just-an-agent-memory"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "86ac553b-f6a5-4e0c-b14e-912ebfd28c5a"
 migrations_dir = "migrations"
