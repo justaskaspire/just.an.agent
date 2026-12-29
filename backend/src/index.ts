@@ -423,10 +423,10 @@ export default {
         const userId=String(url.searchParams.get("userId") ?? "").slice(0,128);
         const conversationId=decodeURIComponent(url.pathname.slice("/api/conversations/".length,-"/messages".length));
         if (!userId || !conversationId) return response({error:"userId and conversation ID are required"},400);
-        const owned=await env.DB.prepare("SELECT id FROM conversations WHERE id=? AND user_id=?").bind(conversationId,userId).first();
+        const owned=await env.DB.prepare("SELECT id,summary,archived_at FROM conversations WHERE id=? AND user_id=?").bind(conversationId,userId).first<any>();
         if (!owned) return response({error:"Conversation not found"},404);
         const rows=await env.DB.prepare("SELECT id,role,content,provider,model,created_at FROM messages WHERE conversation_id=? ORDER BY created_at ASC,id ASC LIMIT 1000").bind(conversationId).all();
-        return response({messages:rows.results});
+        return response({summary:owned.summary ?? null,archivedAt:owned.archived_at ?? null,messages:rows.results});
       }
       if (url.pathname==="/api/chat" && request.method==="POST") return handleChat(request,env);
       if (url.pathname==="/telegram/webhook" && request.method==="POST") return telegram(request,env);
