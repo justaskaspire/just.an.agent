@@ -23,6 +23,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import java.net.Inet4Address
+import java.net.InetAddress
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -117,10 +118,11 @@ fun AgentScreen(context: Context) {
     // Keep IPv6 addresses in the list so OkHttp can fall back when IPv4 is unavailable.
     val client = remember {
         OkHttpClient.Builder()
-            .dns(Dns { hostname ->
-                Dns.SYSTEM.lookup(hostname).sortedBy { address ->
-                    if (address is Inet4Address) 0 else 1
-                }
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> =
+                    Dns.SYSTEM.lookup(hostname).sortedBy { address ->
+                        if (address is Inet4Address) 0 else 1
+                    }
             })
             .build()
     }
