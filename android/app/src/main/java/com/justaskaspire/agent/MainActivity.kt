@@ -149,30 +149,35 @@ fun AgentScreen(context: Context) {
             val summary = row.optString("summary")
             val existingIndex = savedChats.indexOfFirst { it.id == id }
             val existing = if (existingIndex >= 0) savedChats[existingIndex] else null
-            val isFullHistory = row.optInt("message_count") > 0 && fullImported < 10
+            val hasRemoteMessages = row.optInt("message_count") > 0 && fullImported < 10
             val lines = mutableListOf<ChatLine>()
-            if (isFullHistory) {
+            if (existing != null) lines.addAll(existing.lines)
+            if (summary.isNotBlank() && lines.none { it.role == "context" }) {
+                lines.add(0, ChatLine("context", "Earlier conversation summary\\n$summary"))
+            }
+            if (hasRemoteMessages) {
                 val result = request("/api/conversations/" + Uri.encode(id) + "/messages?userId=" + Uri.encode(userId))
                 val messages = result.optJSONArray("messages") ?: JSONArray()
+                val remoteLines = mutableListOf<ChatLine>()
                 for (j in 0 until messages.length()) {
-                val item = messages.optJSONObject(j) ?: continue
-                val role = when (item.optString("role")) {
-                    "user" -> "you"
-                    "assistant" -> "assistant"
-                    else -> continue
+                    val item = messages.optJSONObject(j) ?: continue
+                    val role = when (item.optString("role")) {
+                        "user" -> "you"
+                        "assistant" -> "assistant"
+                        else -> continue
+                    }
+                    val content = item.optString("content")
+                    if (content.isNotBlank()) remoteLines.add(ChatLine(role, content))
                 }
-                val content = item.optString("content")
-                    if (content.isNotBlank()) lines.add(ChatLine(role, content))
+                // Keep the full offline transcript and append only remote messages not already present.
+                remoteLines.forEach { remote ->
+                    if (lines.none { it.role == remote.role && it.text == remote.text }) lines.add(remote)
                 }
                 fullImported++
-            } else if (summary.isNotBlank()) {
-                if (existing != null && existing.lines.isNotEmpty()) lines.addAll(existing.lines)
-                else lines.add(ChatLine("context", "Older conversation summary\n$summary"))
-                summariesImported++
-            } else if (existing != null) {
-                // Preserve an existing offline full transcript when the server has no summary.
-                lines.addAll(existing.lines)
+            } else if (existing == null && summary.isBlank()) {
+                // An empty server record still remains visible in history.
             }
+            if (summary.isNotBlank()) summariesImported++
             val title = row.optString("title").takeIf { it.isNotBlank() }
                 ?: lines.firstOrNull { it.role == "you" }?.text?.take(36)
                 ?: "Conversation"
