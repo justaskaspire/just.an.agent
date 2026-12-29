@@ -166,7 +166,7 @@ fun AgentScreen(context: Context) {
             if (existing != null) lines.addAll(existing.lines)
             if (summary.isNotBlank()) {
                 val contextIndex = lines.indexOfFirst { it.role == "context" }
-                val contextLine = ChatLine("context", "Earlier conversation summary\\n$summary")
+                val contextLine = ChatLine("context", "Earlier conversation summary\n$summary")
                 if (contextIndex >= 0) lines[contextIndex] = contextLine else lines.add(0, contextLine)
             }
             if (hasRemoteMessages) {
