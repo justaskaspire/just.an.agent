@@ -78,7 +78,7 @@ For local development, use `npm run dev`. Never commit API keys.
 
 ### Cloudflare deployment workflow
 The repository includes a manual GitHub Actions workflow at `.github/workflows/deploy-worker.yml`. Before running it, add these GitHub Actions repository secrets under Settings → Secrets and variables → Actions:
-- `CLOUDFLARE_API_TOKEN`, a Cloudflare API token with permission to edit Workers scripts and read the account.
+- `CLOUDFLARE_DEPLOY_TOKEN`, a dedicated Cloudflare API token with Workers Scripts Edit and Account Settings Read permissions. Keep it separate from the `CLOUDFLARE_API_TOKEN` Worker secret used by the Cloudflare AI provider.
 - `TELEGRAM_BOT_TOKEN`, the same bot token configured on the Worker.
 - `TELEGRAM_WEBHOOK_SECRET`, the same webhook secret configured on the Worker.
 
