@@ -172,7 +172,7 @@ fun AgentScreen(context: Context) {
         val body=MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("userId",userId)
             .addFormDataPart("model",selectedModel)
-            .addFormDataPart("file","recording",bytes.toRequestBody(mime.toMediaType()))
+            .addFormDataPart("file","recording" + when(mime) { "audio/ogg" -> ".ogg"; "audio/mpeg" -> ".mp3"; "audio/mp4" -> ".m4a"; "audio/wav" -> ".wav"; "audio/webm" -> ".webm"; else -> ".audio" },bytes.toRequestBody(mime.toMediaType()))
             .build()
         val req=Request.Builder().url(apiUrl.trimEnd('/')+"/api/audio/transcribe")
             .header("Authorization","Bearer $authToken").post(body).build()
