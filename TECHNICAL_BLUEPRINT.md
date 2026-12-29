@@ -80,10 +80,11 @@ Current screen supports:
 - Model selection
 - Text chat
 - Conversation ID reuse
+- Permanent memory list and save controls, backed by the shared D1 account ID
 
 Pending:
 - Secure per-user sign-in and account linking
-- Memory manager UI
+- Memory edit/delete controls in Android
 - Image, video, audio, and document uploads
 - Chat history browser
 - Better message rendering and streaming
