@@ -22,7 +22,7 @@ async function hashValue(value: string) {
 function ownerUserId(env: Env) { return env.OWNER_TELEGRAM_ID ? `tg:${env.OWNER_TELEGRAM_ID}` : ""; }
 function isOwnerUser(env: Env, userId: string) { return !!env.OWNER_TELEGRAM_ID && userId === ownerUserId(env); }
 async function authorized(request: Request, env: Env) {
-  const supplied = request.headers.get("authorization")?.replace(/^Bearer\\s+/i, "");
+  const supplied = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!supplied || !env.OWNER_TELEGRAM_ID) return false;
   const tokenHash = await hashValue(supplied);
   const session = await env.DB.prepare("SELECT token_hash FROM app_sessions WHERE token_hash=? AND owner_telegram_id=? AND expires_at>CURRENT_TIMESTAMP")
@@ -47,7 +47,7 @@ async function requestLoginCode(request: Request, env: Env) {
     ON CONFLICT(owner_telegram_id) DO UPDATE SET code_hash=excluded.code_hash,
     expires_at=excluded.expires_at,attempts=0,requested_at=CURRENT_TIMESTAMP`)
     .bind(env.OWNER_TELEGRAM_ID,await hashValue(code)).run();
-  await telegramApi(env,"sendMessage",{chat_id:env.OWNER_TELEGRAM_ID,text:`Your just.an.agent login code is: ${code}\\nExpires in 5 minutes. It works once.`});
+  await telegramApi(env,"sendMessage",{chat_id:env.OWNER_TELEGRAM_ID,text:`Your just.an.agent login code is: ${code}\nExpires in 5 minutes. It works once.`});
   return response({ok:true,message:"Login code sent to your Telegram"});
 }
 async function verifyLoginCode(request: Request, env: Env) {
@@ -55,7 +55,7 @@ async function verifyLoginCode(request: Request, env: Env) {
   const body = await readJson(request);
   if (String(body.telegramUserId ?? "") !== env.OWNER_TELEGRAM_ID) return response({error:"Access denied"},403);
   const code = String(body.code ?? "").trim();
-  if (!/^\\d{6}$/.test(code)) return response({error:"Enter the 6-digit code"},400);
+  if (!/^\d{6}$/.test(code)) return response({error:"Enter the 6-digit code"},400);
   const row = await env.DB.prepare("SELECT code_hash,expires_at,attempts FROM login_codes WHERE owner_telegram_id=?")
     .bind(env.OWNER_TELEGRAM_ID).first<{code_hash:string;expires_at:string;attempts:number}>();
   if (!row || row.attempts >= 5 || Date.parse(row.expires_at.replace(" ","T")+"Z") <= Date.now()) {
