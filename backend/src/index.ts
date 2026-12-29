@@ -1,6 +1,6 @@
 import type { Env, Provider, ChatMessage } from "./types";
 import { addMemory, deleteMemory, ensureUser, getMemories, loadHistory, saveMessage, updateMemory } from "./memory";
-import { generate, listModels } from "./providers";
+import { generate, listModels, transcribeGroqAudio, speakWithGroq } from "./providers";
 
 const providers: Provider[] = ["openrouter", "cohere", "groq", "cloudflare", "gemini"];
 const cors = {
@@ -208,6 +208,27 @@ async function handleChat(request: Request, env: Env) {
   }
 }
 
+
+async function handleAudioTranscription(request: Request, env: Env) {
+  if (!(await authorized(request,env))) return response({error:"Unauthorized"},401);
+  const form=await request.formData();
+  const userId=String(form.get("userId") ?? "");
+  if (!isOwnerUser(env,userId)) return response({error:"Access denied"},403);
+  const file=form.get("file");
+  const model=String(form.get("model") ?? "whisper-large-v3-turbo");
+  if (!(file instanceof File)) return response({error:"Audio file is required"},400);
+  try { return response({ok:true,model,transcript:await transcribeGroqAudio(env,file,model)}); }
+  catch(error) { return response({error:error instanceof Error?error.message:"Transcription failed"},502); }
+}
+async function handleAudioSpeech(request: Request, env: Env) {
+  if (!(await authorized(request,env))) return response({error:"Unauthorized"},401);
+  const body=await readJson(request);
+  if (!isOwnerUser(env,String(body.userId ?? ""))) return response({error:"Access denied"},403);
+  try {
+    const audio=await speakWithGroq(env,String(body.text ?? ""),String(body.voice ?? "hannah"));
+    return new Response(audio,{headers:{"content-type":"audio/wav","content-disposition":'attachment; filename="speech.wav"',"cache-control":"no-store"}});
+  } catch(error) { return response({error:error instanceof Error?error.message:"Speech generation failed"},502); }
+}
 async function telegramApi(env: Env, method: string, payload: unknown) {
   const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
     method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)
@@ -246,6 +267,30 @@ async function downloadTelegramImage(env: Env, fileId: string) {
   return `data:image/jpeg;base64,${base64}`;
 }
 
+
+async function downloadTelegramAudio(env: Env, fileId: string, fileSize?: number) {
+  const maxBytes=25*1024*1024;
+  if (Number(fileSize ?? 0)>maxBytes) throw new Error("Audio files are limited to 25 MB.");
+  const file:any=await telegramApi(env,"getFile",{file_id:fileId});
+  if (!file.file_path) throw new Error("Telegram did not return an audio file path.");
+  if (Number(file.file_size ?? 0)>maxBytes) throw new Error("Audio files are limited to 25 MB.");
+  const r=await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${file.file_path}`);
+  if (!r.ok) throw new Error(`Telegram audio download failed: HTTP ${r.status}`);
+  const bytes=await r.arrayBuffer();
+  if (bytes.byteLength>maxBytes) throw new Error("Audio files are limited to 25 MB.");
+  const name=file.file_path.split("/").pop() || "audio.ogg";
+  const mime=name.endsWith(".ogg")?"audio/ogg":name.endsWith(".mp3")?"audio/mpeg":name.endsWith(".m4a")?"audio/mp4":"audio/webm";
+  return new File([bytes],name,{type:mime});
+}
+async function sendTelegramSpeech(env: Env, chatId: number|string, text: string) {
+  const audio=await speakWithGroq(env,text.slice(0,200),"hannah");
+  const form=new FormData();
+  form.set("chat_id",String(chatId));
+  form.set("audio",new Blob([audio],{type:"audio/wav"}),"speech.wav");
+  const r=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendAudio`,{method:"POST",body:form});
+  const data:any=await r.json();
+  if(!r.ok || !data.ok) throw new Error(data.description ?? `Telegram sendAudio HTTP ${r.status}`);
+}
 async function downloadTelegramTextFile(env: Env, fileId: string, fileSize?: number) {
   const maxBytes=1024*1024;
   if (Number(fileSize ?? 0)>maxBytes) throw new Error("Text documents are limited to 1 MB.");
@@ -337,10 +382,22 @@ async function telegram(request: Request, env: Env) {
   const send=async (value:string,keyboard?:unknown)=>telegramApi(env,"sendMessage",{
     chat_id:chatId,text:value,...(keyboard?{reply_markup:keyboard}:{})
   });
-  if (msg.video || msg.audio || msg.voice) {
-    await send("Video and audio understanding are still being built. Text documents are supported.");
+  if (text.startsWith("/speak ")) {
+    const spoken=text.slice(7).trim();
+    if (!spoken) await send("Usage: /speak text to read aloud (maximum 200 characters).");
+    else { try { await sendTelegramSpeech(env,chatId,spoken); } catch(e) { await send(e instanceof Error?e.message:"Speech generation failed."); } }
     return response({ok:true});
   }
+  if (msg.audio || msg.voice) {
+    try {
+      const media=msg.audio ?? msg.voice;
+      const file=await downloadTelegramAudio(env,String(media.file_id),media.file_size);
+      const transcript=await transcribeGroqAudio(env,file,"whisper-large-v3-turbo");
+      await send(transcript ? `Transcription (Whisper Large V3 Turbo):\\n\\n${transcript}\\n\\nUse /speak <text> for English speech (max 200 characters).` : "No speech detected.");
+    } catch(e) { await send(e instanceof Error?e.message:"Audio transcription failed."); }
+    return response({ok:true});
+  }
+  if (msg.video) { await send("Video transcription is not enabled yet. Send an audio or voice message."); return response({ok:true}); }
   let documentText="";
   if (msg.document) {
     const name=String(msg.document.file_name ?? "").toLowerCase();
@@ -356,7 +413,7 @@ async function telegram(request: Request, env: Env) {
   }
   if (!text && !msg.photo && !documentText) return response({ok:true});
   if (text==="/start" || text==="/help") {
-    await send("Welcome to just.an.agent.\n\n/models, choose a free model\n/model, show selected model\n/id, show shared account ID\n/memory, list saved memories\n/save <text>, save permanent memory\n/forget <id>, delete memory\n/edit <id> | <text>, edit memory\n/history, browse and resume saved conversations\n/new, start a new conversation");
+    await send("Welcome to just.an.agent.\n\n/models, choose a free model\n/model, show selected model\n/id, show shared account ID\n/memory, list saved memories\n/save <text>, save permanent memory\n/forget <id>, delete memory\n/edit <id> | <text>, edit memory\n/history, browse and resume saved conversations\n/new, start a new conversation\\n/speak <text>, generate English speech (200 characters max)");
     return response({ok:true});
   }
   if (text==="/models") {
@@ -590,7 +647,7 @@ export default {
         const rows=await env.DB.prepare("SELECT id,role,content,provider,model,created_at FROM messages WHERE conversation_id=? ORDER BY created_at ASC,id ASC LIMIT 1000").bind(conversationId).all();
         return response({summary:owned.summary ?? null,archivedAt:owned.archived_at ?? null,messages:rows.results});
       }
-      if (url.pathname==="/api/chat" && request.method==="POST") return handleChat(request,env);
+      if (url.pathname==="/api/audio/transcribe" && request.method==="POST") return handleAudioTranscription(request,env);\n      if (url.pathname==="/api/audio/speech" && request.method==="POST") return handleAudioSpeech(request,env);\n      if (url.pathname==="/api/chat" && request.method==="POST") return handleChat(request,env);
       if (url.pathname==="/telegram/webhook" && request.method==="POST") return telegram(request,env);
       return response({error:"Not found"},404);
     } catch(error) {
