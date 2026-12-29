@@ -37,3 +37,10 @@ export async function saveMessage(env: Env, conversationId: string, role: "user"
     "INSERT INTO messages (id,conversation_id,role,content,provider,model) VALUES (?,?,?,?,?,?)"
   ).bind(crypto.randomUUID(), conversationId, role, content, provider ?? null, model ?? null).run();
 }
+
+export async function updateMemory(env: Env, userId: string, id: string, content: string) {
+  const result = await env.DB.prepare(
+    "UPDATE memories SET content=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?"
+  ).bind(content.slice(0,2000),id,userId).run();
+  return result.meta.changes > 0;
+}
