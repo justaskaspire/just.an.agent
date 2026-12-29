@@ -251,7 +251,7 @@ export default {
       }
       if (url.pathname==="/api/memory" && ["GET","POST","PATCH","DELETE"].includes(request.method)) {
         if (!authorized(request,env)) return response({error:"Unauthorized"},401);
-        const body = request.method==="GET" ? Object.fromEntries(url.searchParams) : await readJson(request);
+        const body = request.method==="GET" ? {userId:url.searchParams.get("userId") ?? ""} : await readJson(request);
         const userId=String(body.userId ?? "").slice(0,128);
         if (!userId) return response({error:"userId is required"},400);
         await ensureUser(env,userId);
