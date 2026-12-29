@@ -15,10 +15,62 @@ const readJson = async (request: Request) => request.json() as Promise<any>;
 const validProvider = (value: unknown): value is Provider =>
   typeof value === "string" && providers.includes(value as Provider);
 
-function authorized(request: Request, env: Env) {
-  const expected = env.APP_AUTH_SECRET;
-  const supplied = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-  return !!expected && !!supplied && supplied === expected;
+async function hashValue(value: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+function ownerUserId(env: Env) { return env.OWNER_TELEGRAM_ID ? `tg:${env.OWNER_TELEGRAM_ID}` : ""; }
+function isOwnerUser(env: Env, userId: string) { return !!env.OWNER_TELEGRAM_ID && userId === ownerUserId(env); }
+async function authorized(request: Request, env: Env) {
+  const supplied = request.headers.get("authorization")?.replace(/^Bearer\\s+/i, "");
+  if (!supplied || !env.OWNER_TELEGRAM_ID) return false;
+  const tokenHash = await hashValue(supplied);
+  const session = await env.DB.prepare("SELECT token_hash FROM app_sessions WHERE token_hash=? AND owner_telegram_id=? AND expires_at>CURRENT_TIMESTAMP")
+    .bind(tokenHash, env.OWNER_TELEGRAM_ID).first();
+  return !!session;
+}
+function randomCode() {
+  const bytes = new Uint8Array(6); crypto.getRandomValues(bytes);
+  return Array.from(bytes, b => String(b % 10)).join("");
+}
+async function requestLoginCode(request: Request, env: Env) {
+  if (!env.OWNER_TELEGRAM_ID || !env.TELEGRAM_BOT_TOKEN) return response({error:"Owner login is not configured"},503);
+  const body = await readJson(request);
+  if (String(body.telegramUserId ?? "") !== env.OWNER_TELEGRAM_ID) return response({error:"Access denied"},403);
+  const prior = await env.DB.prepare("SELECT requested_at FROM login_codes WHERE owner_telegram_id=?")
+    .bind(env.OWNER_TELEGRAM_ID).first<{requested_at:string}>();
+  if (prior && Date.now() - Date.parse(prior.requested_at.replace(" ","T")+"Z") < 60000)
+    return response({error:"Wait 60 seconds before requesting another code"},429);
+  const code = randomCode();
+  await env.DB.prepare(`INSERT INTO login_codes(owner_telegram_id,code_hash,expires_at,attempts,requested_at)
+    VALUES(?,?,datetime('now','+5 minutes'),0,CURRENT_TIMESTAMP)
+    ON CONFLICT(owner_telegram_id) DO UPDATE SET code_hash=excluded.code_hash,
+    expires_at=excluded.expires_at,attempts=0,requested_at=CURRENT_TIMESTAMP`)
+    .bind(env.OWNER_TELEGRAM_ID,await hashValue(code)).run();
+  await telegramApi(env,"sendMessage",{chat_id:env.OWNER_TELEGRAM_ID,text:`Your just.an.agent login code is: ${code}\\nExpires in 5 minutes. It works once.`});
+  return response({ok:true,message:"Login code sent to your Telegram"});
+}
+async function verifyLoginCode(request: Request, env: Env) {
+  if (!env.OWNER_TELEGRAM_ID) return response({error:"Owner login is not configured"},503);
+  const body = await readJson(request);
+  if (String(body.telegramUserId ?? "") !== env.OWNER_TELEGRAM_ID) return response({error:"Access denied"},403);
+  const code = String(body.code ?? "").trim();
+  if (!/^\\d{6}$/.test(code)) return response({error:"Enter the 6-digit code"},400);
+  const row = await env.DB.prepare("SELECT code_hash,expires_at,attempts FROM login_codes WHERE owner_telegram_id=?")
+    .bind(env.OWNER_TELEGRAM_ID).first<{code_hash:string;expires_at:string;attempts:number}>();
+  if (!row || row.attempts >= 5 || Date.parse(row.expires_at.replace(" ","T")+"Z") <= Date.now()) {
+    await env.DB.prepare("DELETE FROM login_codes WHERE owner_telegram_id=?").bind(env.OWNER_TELEGRAM_ID).run();
+    return response({error:"Code expired or locked. Request a new code."},401);
+  }
+  if (await hashValue(code) !== row.code_hash) {
+    await env.DB.prepare("UPDATE login_codes SET attempts=attempts+1 WHERE owner_telegram_id=?").bind(env.OWNER_TELEGRAM_ID).run();
+    return response({error:"Incorrect code"},401);
+  }
+  await env.DB.prepare("DELETE FROM login_codes WHERE owner_telegram_id=?").bind(env.OWNER_TELEGRAM_ID).run();
+  const token = crypto.randomUUID()+crypto.randomUUID();
+  await env.DB.prepare("INSERT INTO app_sessions(token_hash,owner_telegram_id,expires_at) VALUES(?,?,datetime('now','+30 days'))")
+    .bind(await hashValue(token),env.OWNER_TELEGRAM_ID).run();
+  return response({ok:true,token,userId:ownerUserId(env),expiresInDays:30});
 }
 
 async function saveSettings(env: Env, userId: string, provider: Provider, model: string) {
@@ -124,9 +176,10 @@ async function archiveOlderConversations(env: Env, userId: string, provider: Pro
 }
 
 async function handleChat(request: Request, env: Env) {
-  if (!authorized(request,env)) return response({error:"Unauthorized"},401);
+  if (!(await authorized(request,env))) return response({error:"Unauthorized"},401);
   const body = await readJson(request);
   const userId = String(body.userId ?? "").slice(0,128);
+  if (!isOwnerUser(env,userId)) return response({error:"Access denied"},403);
   const text = String(body.message ?? "").trim();
   const imageDataUrl = typeof body.imageDataUrl === "string" ? body.imageDataUrl : undefined;
   const documentText = typeof body.documentText === "string" ? body.documentText : "";
@@ -217,6 +270,10 @@ async function telegram(request: Request, env: Env) {
     const chatId=callback.message?.chat?.id;
     const data=String(callback.data ?? "");
     const userId=`tg:${from}`;
+    if (!env.OWNER_TELEGRAM_ID || from !== env.OWNER_TELEGRAM_ID) {
+      await telegramApi(env,"answerCallbackQuery",{callback_query_id:callback.id,text:"Private assistant. Access denied.",show_alert:true});
+      return response({ok:true});
+    }
     await ensureUser(env,userId,from);
     await telegramApi(env,"answerCallbackQuery",{callback_query_id:callback.id});
     if (!chatId) return response({ok:true});
@@ -274,6 +331,7 @@ async function telegram(request: Request, env: Env) {
   const msg=update.message;
   if (!msg?.chat?.id || !msg?.from?.id) return response({ok:true});
   const chatId=msg.chat.id, userId=`tg:${msg.from.id}`;
+  if (!env.OWNER_TELEGRAM_ID || String(msg.from.id) !== env.OWNER_TELEGRAM_ID) return response({ok:true});
   await ensureUser(env,userId,String(msg.from.id));
   const text=String(msg.text ?? msg.caption ?? "").trim();
   const send=async (value:string,keyboard?:unknown)=>telegramApi(env,"sendMessage",{
@@ -398,17 +456,20 @@ export default {
     const url=new URL(request.url);
     try {
       if (url.pathname==="/health") return response({ok:true,service:"just.an.agent-api"});
+      if (url.pathname==="/api/auth/request-code" && request.method==="POST") return requestLoginCode(request,env);
+      if (url.pathname==="/api/auth/verify-code" && request.method==="POST") return verifyLoginCode(request,env);
       if (url.pathname==="/api/providers") return response({providers});
       if (url.pathname==="/api/models" && request.method==="GET") {
-        if (!authorized(request,env)) return response({error:"Unauthorized"},401);
+        if (!(await authorized(request,env))) return response({error:"Unauthorized"},401);
         const provider=url.searchParams.get("provider") as Provider;
         if (!validProvider(provider)) return response({error:"Unknown provider"},400);
         return response({models:await listModels(env,provider)});
       }
       if (url.pathname==="/api/memory" && ["GET","POST","PATCH","DELETE"].includes(request.method)) {
-        if (!authorized(request,env)) return response({error:"Unauthorized"},401);
+        if (!(await authorized(request,env))) return response({error:"Unauthorized"},401);
         const body = request.method==="GET" ? {userId:url.searchParams.get("userId") ?? ""} : await readJson(request);
         const userId=String(body.userId ?? "").slice(0,128);
+        if (!isOwnerUser(env,userId)) return response({error:"Access denied"},403);
         if (!userId) return response({error:"userId is required"},400);
         await ensureUser(env,userId);
         if (request.method==="GET") return response({memories:await getMemories(env,userId)});
@@ -427,9 +488,10 @@ export default {
         return response({deleted:await deleteMemory(env,userId,id)});
       }
       if (url.pathname==="/api/conversations" && ["GET","POST"].includes(request.method)) {
-        if (!authorized(request,env)) return response({error:"Unauthorized"},401);
+        if (!(await authorized(request,env))) return response({error:"Unauthorized"},401);
         if (request.method==="GET") {
           const userId=String(url.searchParams.get("userId") ?? "").slice(0,128);
+        if (!isOwnerUser(env,userId)) return response({error:"Access denied"},403);
           if (!userId) return response({error:"userId is required"},400);
           const limit=Math.min(200,Math.max(1,Number(url.searchParams.get("limit") ?? 100) || 100));
           const offset=Math.max(0,Number(url.searchParams.get("offset") ?? 0) || 0);
@@ -441,6 +503,7 @@ export default {
         }
         const body=await readJson(request);
         const userId=String(body.userId ?? "").slice(0,128);
+        if (!isOwnerUser(env,userId)) return response({error:"Access denied"},403);
         if (!userId) return response({error:"userId is required"},400);
         await ensureUser(env,userId);
         const id=String(body.id ?? crypto.randomUUID()).slice(0,80);
@@ -451,8 +514,9 @@ export default {
         return response({id},201);
       }
       if (url.pathname.startsWith("/api/conversations/") && url.pathname.endsWith("/messages") && request.method==="GET") {
-        if (!authorized(request,env)) return response({error:"Unauthorized"},401);
+        if (!(await authorized(request,env))) return response({error:"Unauthorized"},401);
         const userId=String(url.searchParams.get("userId") ?? "").slice(0,128);
+        if (!isOwnerUser(env,userId)) return response({error:"Access denied"},403);
         const conversationId=decodeURIComponent(url.pathname.slice("/api/conversations/".length,-"/messages".length));
         if (!userId || !conversationId) return response({error:"userId and conversation ID are required"},400);
         const owned=await env.DB.prepare("SELECT id,summary,archived_at FROM conversations WHERE id=? AND user_id=?").bind(conversationId,userId).first<any>();
