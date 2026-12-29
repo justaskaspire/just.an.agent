@@ -460,7 +460,7 @@ export default {
       if (url.pathname==="/api/auth/verify-code" && request.method==="POST") return verifyLoginCode(request,env);
       if (url.pathname==="/api/auth/logout" && request.method==="POST") {
         if (!(await authorized(request,env))) return response({error:"Unauthorized"},401);
-        const supplied=request.headers.get("authorization")?.replace(/^Bearer\\s+/i,"") ?? "";
+        const supplied=request.headers.get("authorization")?.replace(/^Bearer\s+/i,"") ?? "";
         await env.DB.prepare("DELETE FROM app_sessions WHERE token_hash=? AND owner_telegram_id=?")
           .bind(await hashValue(supplied),env.OWNER_TELEGRAM_ID).run();
         return response({ok:true});
