@@ -85,7 +85,7 @@ Current screen supports:
 Pending:
 - Secure per-user sign-in and account linking
 - Memory edit/delete controls in Android
-- Image, video, audio, and document uploads
+- PDF, video, and audio uploads
 - Chat history browser
 - Better message rendering and streaming
 
