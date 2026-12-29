@@ -50,7 +50,7 @@ Memory survives Worker restarts. Telegram and Android share memory when configur
 - `/edit <memory-id> | <new text>`
 - `/new`
 
-Text chat, provider/model selection, persistent conversations, and memory create/list/edit/delete are implemented. Telegram and Android image input work with eligible vision models from OpenRouter and Gemini. Video, audio, and document understanding are still pending.
+Text chat, provider/model selection, persistent conversations, and memory create/list/edit/delete are implemented. Telegram and Android image input work with eligible vision models from OpenRouter and Gemini. Telegram and Android also accept UTF-8 text documents (TXT, Markdown, CSV, JSON, XML, HTML, and LOG) up to 1 MB. PDF, video, and audio understanding are still pending.
 
 ## Backend setup
 1. Install Node.js 20+.
@@ -77,7 +77,7 @@ For local development, use `npm run dev`. Never commit API keys.
 ## Android build
 Open the `android/` directory in Android Studio, or use the GitHub Actions workflow. The workflow builds a debug APK and uploads it as an artifact.
 
-The Android app currently supports backend connection, free model discovery, provider selection, text chat, image picker uploads, and persisted conversation IDs. Video, audio, and document uploads are pending.
+The Android app currently supports backend connection, free model discovery, provider selection, text chat, image picker uploads, text-document uploads (up to 1 MB), permanent memory list/save, and persisted conversation IDs. PDF, video, and audio uploads are pending.
 
 ## Security status
 The current Android API uses a shared bearer secret for the first private test build. Do not distribute the APK publicly with this authentication design. Per-user Android authentication and account linking must be completed before public release.
