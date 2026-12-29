@@ -450,11 +450,70 @@ async function telegram(request: Request, env: Env) {
   return response({ok:true});
 }
 
+const landingPage = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0b1020">
+  <meta name="description" content="just.an.agent private AI assistant API status and service information.">
+  <title>just.an.agent</title>
+  <style>
+    :root{color-scheme:dark;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#0b1020;color:#edf2ff}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 15% 0%,#182b50 0,transparent 48%),#0b1020;display:grid;place-items:center;padding:28px}
+    main{width:min(100%,720px)}.brand{display:flex;align-items:center;gap:12px;margin-bottom:36px}.mark{width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,#80aaff,#8a75ff);display:grid;place-items:center;color:#0b1020;font-weight:900;font-size:21px}
+    .brand-name{font-size:16px;font-weight:750;letter-spacing:.02em}.eyebrow{color:#9eb5e6;text-transform:uppercase;letter-spacing:.16em;font-size:11px;font-weight:700}
+    h1{font-size:clamp(38px,8vw,64px);line-height:1.02;letter-spacing:-.055em;margin:12px 0 18px}.lead{font-size:17px;line-height:1.7;color:#aab8d3;max-width:570px;margin:0}
+    .card{margin-top:34px;border:1px solid #263653;background:#111a2d;border-radius:20px;padding:22px;box-shadow:0 24px 70px #0005}.status{display:flex;align-items:center;gap:10px;font-weight:700}.dot{width:10px;height:10px;border-radius:50%;background:#f4bd54;box-shadow:0 0 14px #f4bd5470}.dot.ok{background:#4ade91;box-shadow:0 0 14px #4ade9170}.dot.fail{background:#fb7185;box-shadow:0 0 14px #fb718570}
+    .muted{color:#93a4c2;font-size:13px;line-height:1.6;margin:9px 0 0}.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;border-radius:11px;padding:12px 16px;font-size:14px;font-weight:700;background:#8ba9ff;color:#0b1020}.btn.secondary{background:#1c2942;color:#dce7ff;border:1px solid #344565}
+    .section{margin-top:30px}.section h2{font-size:14px;margin:0 0 12px;color:#dce7ff}.endpoint{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid #25334d;font-size:13px}.endpoint code{color:#9eb8ff;overflow-wrap:anywhere}.endpoint span{color:#91a1bd;text-align:right}
+    footer{margin-top:28px;color:#71819e;font-size:12px}
+  </style>
+</head>
+<body>
+<main>
+  <div class="brand"><div class="mark">j.</div><div class="brand-name">just.an.agent</div></div>
+  <div class="eyebrow">Private AI assistant · API service</div>
+  <h1>Your assistant.<br>One connected space.</h1>
+  <p class="lead">The just.an.agent backend connects your Android app and Telegram assistant with shared conversations and saved memory.</p>
+  <section class="card" aria-live="polite">
+    <div class="status"><span class="dot" id="status-dot"></span><span id="status-title">Checking service…</span></div>
+    <p class="muted" id="status-detail">Contacting the backend health endpoint.</p>
+    <div class="actions">
+      <a class="btn" href="/health">View API health</a>
+      <a class="btn secondary" href="https://github.com/justaskaspire/just.an.agent">Source code</a>
+    </div>
+  </section>
+  <section class="section">
+    <h2>Service endpoints</h2>
+    <div class="endpoint"><code>GET /health</code><span>Service status</span></div>
+    <div class="endpoint"><code>GET /api/providers</code><span>Available AI providers</span></div>
+    <div class="endpoint"><code>POST /api/auth/request-code</code><span>Request sign-in code</span></div>
+    <div class="endpoint"><code>POST /api/auth/verify-code</code><span>Verify sign-in code</span></div>
+  </section>
+  <footer>just.an.agent · Private owner-only service</footer>
+</main>
+<script>
+fetch("/health",{cache:"no-store"}).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).then(data=>{
+  if(!data.ok)throw new Error("Unexpected health response");
+  document.getElementById("status-dot").classList.add("ok");
+  document.getElementById("status-title").textContent="All systems operational";
+  document.getElementById("status-detail").textContent="Backend is online. Service: "+data.service;
+}).catch(error=>{
+  document.getElementById("status-dot").classList.add("fail");
+  document.getElementById("status-title").textContent="Service check failed";
+  document.getElementById("status-detail").textContent="The page loaded, but the health check failed: "+error.message;
+});
+</script>
+</body>
+</html>`;
+
 export default {
   async fetch(request:Request,env:Env):Promise<Response> {
     if (request.method==="OPTIONS") return response({});
     const url=new URL(request.url);
     try {
+      if (url.pathname==="/" && request.method==="GET") return new Response(landingPage,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
       if (url.pathname==="/health") return response({ok:true,service:"just.an.agent-api"});
       if (url.pathname==="/api/auth/request-code" && request.method==="POST") return requestLoginCode(request,env);
       if (url.pathname==="/api/auth/verify-code" && request.method==="POST") return verifyLoginCode(request,env);
