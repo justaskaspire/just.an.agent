@@ -14,7 +14,7 @@ Lightweight AI chat through a Telegram bot and a native Android APK. Both client
 - Cloudflare Workers AI
 - Google Gemini
 
-Model discovery uses provider APIs. OpenRouter models with zero prompt and completion pricing are eligible automatically. Other providers require explicit model IDs in the free-model allowlist. This avoids treating every model returned by an API as free. Every chat request checks eligibility again. There is no paid fallback.
+Model discovery uses provider APIs. OpenRouter models with zero prompt and completion pricing are eligible automatically. Groq uses the two model IDs listed in its official Free-plan rate-limit table by default: `openai/gpt-oss-20b` and `openai/gpt-oss-120b`. Cohere model discovery filters for chat-compatible models, but Cohere models remain disabled until you explicitly add a model ID confirmed usable with your free Trial API key to `FREE_MODEL_ALLOWLIST`. Cloudflare and Gemini also require explicit model IDs. This avoids treating every model returned by an API as free. Every chat request checks eligibility again. There is no paid fallback. Cohere chat uses the v2 `messages` request format.
 
 Set `FREE_MODEL_ALLOWLIST` to a JSON object, for example:
 ```json
