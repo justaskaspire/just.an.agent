@@ -35,7 +35,8 @@ export async function listModels(env: Env, provider: Provider): Promise<ModelInf
   const rows: any[] = provider === "gemini" ? body.models ?? [] :
     provider === "cloudflare" ? body.result ?? [] : body.data ?? [];
   return rows.map((m: any) => {
-    const id = String(m.id ?? m.name ?? "");
+    const rawId = String(m.id ?? m.name ?? "");
+    const id = provider === "gemini" ? rawId.replace(/^models\//, "") : rawId;
     const pricing = m.pricing;
     const openRouterZero = provider === "openrouter" &&
       (pricing?.prompt === "0" || pricing?.prompt === 0) &&
@@ -49,7 +50,7 @@ export async function listModels(env: Env, provider: Provider): Promise<ModelInf
       modalities: Array.isArray(m.architecture?.input_modalities) ? m.architecture.input_modalities :
         Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : ["text"]
     };
-  }).filter((m: ModelInfo) => m.id && m.free);
+  }).filter((m: ModelInfo) => m.id && m.free && (provider !== "gemini" || m.modalities.includes("generateContent")));
 }
 
 export async function generate(env: Env, provider: Provider, model: string, messages: ChatMessage[]) {
