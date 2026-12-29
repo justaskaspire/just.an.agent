@@ -353,7 +353,7 @@ fun AgentScreen(context: Context) {
                                 }
                                 conversationId?.let { payload.put("conversationId", it) }
                                 val result = request("/api/chat", payload)
-                                conversationId = result.optString("conversationId").takeIf { it.isNotBlank() }
+                                conversationId = result.optString("conversationId").takeIf { it.isNotBlank() } ?: conversationId
                                 chat.add(ChatLine("assistant", result.optString("answer", "Empty response")))
                                 status = "Using ${result.optString("provider")} / ${result.optString("model")}"
                                 selectedImage = null

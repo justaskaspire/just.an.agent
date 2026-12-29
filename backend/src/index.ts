@@ -83,7 +83,10 @@ async function handleChat(request: Request, env: Env) {
   if (!model) return response({error:"Select a model first",code:"MODEL_REQUIRED"},400);
   const conversationId = String(body.conversationId ?? await getOrCreateConversation(env,userId,String(body.client ?? "android").slice(0,20)));
   const owned = await env.DB.prepare("SELECT id FROM conversations WHERE id=? AND user_id=?").bind(conversationId,userId).first();
-  if (!owned) return response({error:"Conversation not found"},404);
+  if (!owned) {
+    await env.DB.prepare("INSERT INTO conversations (id,user_id,client) VALUES (?,?,?)")
+      .bind(conversationId,userId,String(body.client ?? "android").slice(0,20)).run();
+  }
   try {
     const prompt = documentText ? `Analyze this attached text document.\\n\\n${documentText}${text ? `\\n\\nUser request: ${text}` : ""}` : text || "Please describe this image.";
     const answer = await runChat(env,userId,conversationId,prompt,chosenProvider,model,imageDataUrl);
@@ -331,6 +334,37 @@ export default {
         }
         if (!id) return response({error:"id is required"},400);
         return response({deleted:await deleteMemory(env,userId,id)});
+      }
+      if (url.pathname==="/api/conversations" && ["GET","POST"].includes(request.method)) {
+        if (!authorized(request,env)) return response({error:"Unauthorized"},401);
+        if (request.method==="GET") {
+          const userId=String(url.searchParams.get("userId") ?? "").slice(0,128);
+          if (!userId) return response({error:"userId is required"},400);
+          const rows=await env.DB.prepare(
+            "SELECT c.id,c.client,c.title,c.created_at,c.updated_at,COUNT(m.id) AS message_count,MAX(m.created_at) AS last_message_at FROM conversations c LEFT JOIN messages m ON m.conversation_id=c.id WHERE c.user_id=? GROUP BY c.id ORDER BY COALESCE(MAX(m.created_at),c.updated_at) DESC LIMIT 200"
+          ).bind(userId).all();
+          return response({conversations:rows.results});
+        }
+        const body=await readJson(request);
+        const userId=String(body.userId ?? "").slice(0,128);
+        if (!userId) return response({error:"userId is required"},400);
+        await ensureUser(env,userId);
+        const id=String(body.id ?? crypto.randomUUID()).slice(0,80);
+        const client=String(body.client ?? "android").slice(0,20);
+        await env.DB.prepare("INSERT OR IGNORE INTO conversations (id,user_id,client) VALUES (?,?,?)").bind(id,userId,client).run();
+        const owned=await env.DB.prepare("SELECT id FROM conversations WHERE id=? AND user_id=?").bind(id,userId).first();
+        if (!owned) return response({error:"Conversation ID belongs to another account"},409);
+        return response({id},201);
+      }
+      if (url.pathname.startsWith("/api/conversations/") && url.pathname.endsWith("/messages") && request.method==="GET") {
+        if (!authorized(request,env)) return response({error:"Unauthorized"},401);
+        const userId=String(url.searchParams.get("userId") ?? "").slice(0,128);
+        const conversationId=decodeURIComponent(url.pathname.slice("/api/conversations/".length,-"/messages".length));
+        if (!userId || !conversationId) return response({error:"userId and conversation ID are required"},400);
+        const owned=await env.DB.prepare("SELECT id FROM conversations WHERE id=? AND user_id=?").bind(conversationId,userId).first();
+        if (!owned) return response({error:"Conversation not found"},404);
+        const rows=await env.DB.prepare("SELECT id,role,content,provider,model,created_at FROM messages WHERE conversation_id=? ORDER BY created_at ASC,id ASC LIMIT 1000").bind(conversationId).all();
+        return response({messages:rows.results});
       }
       if (url.pathname==="/api/chat" && request.method==="POST") return handleChat(request,env);
       if (url.pathname==="/telegram/webhook" && request.method==="POST") return telegram(request,env);

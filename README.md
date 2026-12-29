@@ -50,7 +50,7 @@ Memory survives Worker restarts. Telegram and Android share memory when configur
 - `/edit <memory-id> | <new text>`
 - `/new`
 
-Text chat, provider/model selection, persistent conversations, and memory create/list/edit/delete are implemented. Telegram and Android image input work with eligible vision models from OpenRouter and Gemini. Telegram and Android also accept UTF-8 text documents (TXT, Markdown, CSV, JSON, XML, HTML, and LOG) up to 1 MB. PDF, video, and audio understanding are still pending.
+Text chat, provider/model selection, persistent conversations, and memory create/list/edit/delete are implemented. Authenticated `/api/conversations` endpoints list a user's conversations, create or register a conversation, and retrieve its messages. Android sync UI is still pending. Telegram and Android image input work with eligible vision models from OpenRouter and Gemini. Telegram and Android also accept UTF-8 text documents (TXT, Markdown, CSV, JSON, XML, HTML, and LOG) up to 1 MB. PDF, video, and audio understanding are still pending.
 
 ## Backend setup
 1. Install Node.js 20+.

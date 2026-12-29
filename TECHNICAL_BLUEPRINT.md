@@ -111,3 +111,11 @@ GitHub Actions runs:
 - APK artifact upload
 
 No deployment or merge to `main` is performed by CI.
+
+
+## Conversation synchronization API
+
+- `GET /api/conversations?userId=<id>` returns up to 200 conversations owned by that account, ordered by latest activity.
+- `POST /api/conversations` accepts `userId`, optional `id`, and optional `client`. It creates or safely reuses a conversation ID owned by the same account.
+- `GET /api/conversations/<id>/messages?userId=<id>` returns up to 1,000 messages after verifying conversation ownership.
+- All three endpoints require the existing bearer authorization. Android still needs UI-level background sync and conflict handling before Telegram and Android history appears automatically in both clients.
