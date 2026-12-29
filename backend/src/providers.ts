@@ -73,7 +73,12 @@ export async function generate(env: Env, provider: Provider, model: string, mess
   if (provider === "gemini") {
     const contents = messages.filter(m => m.role !== "system").map(m => ({
       role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: m.content }]
+      parts: Array.isArray(m.content) ? m.content.map(part => {
+        if (part.type === "text") return { text: part.text };
+        const match = part.image_url.url.match(/^data:([^;]+);base64,(.+)$/);
+        if (!match) throw new Error("Gemini image input must be a base64 data URL");
+        return { inlineData: { mimeType: match[1], data: match[2] } };
+      }) : [{ text: m.content }]
     }));
     const system = messages.find(m => m.role === "system")?.content;
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
@@ -86,10 +91,11 @@ export async function generate(env: Env, provider: Provider, model: string, mess
   }
 
   if (provider === "cohere") {
+    if (messages.some(m => Array.isArray(m.content))) throw new Error("Cohere image input is not enabled for this adapter yet");
     const history = messages.filter((m, i) => m.role !== "system" && i < messages.length - 1).map(m => ({
-      role: m.role === "assistant" ? "CHATBOT" : "USER", message: m.content
+      role: m.role === "assistant" ? "CHATBOT" : "USER", message: String(m.content)
     }));
-    const last = [...messages].reverse().find(m => m.role === "user")?.content ?? "";
+    const last = String([...messages].reverse().find(m => m.role === "user")?.content ?? "");
     const system = messages.find(m => m.role === "system")?.content;
     const r = await fetch("https://api.cohere.com/v2/chat", {
       method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
@@ -102,7 +108,8 @@ export async function generate(env: Env, provider: Provider, model: string, mess
 
   if (provider === "cloudflare") {
     if (!env.CLOUDFLARE_ACCOUNT_ID) throw new Error("Cloudflare account ID is not configured");
-    const prompt = messages.map(m => `${m.role}: ${m.content}`).join("\n");
+    if (messages.some(m => Array.isArray(m.content))) throw new Error("Cloudflare image input is not enabled for this adapter yet");
+    const prompt = messages.map(m => `${m.role}: ${String(m.content)}`).join("\n");
     const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/ai/run/${model}`, {
       method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({ messages: [{ role: "user", content: prompt }] })
