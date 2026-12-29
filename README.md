@@ -43,9 +43,11 @@ Memory survives Worker restarts. Telegram and Android share memory when configur
 - `/start` or `/help`
 - `/models`
 - `/model`
+- `/id`, show the shared Telegram account ID for Android
 - `/memory`
 - `/save <text>`
 - `/forget <memory-id>`
+- `/edit <memory-id> | <new text>`
 - `/new`
 
 Text chat, provider/model selection, persistent conversations, and memory create/list/edit/delete are implemented. Photo, video, audio, and document understanding are still pending.
