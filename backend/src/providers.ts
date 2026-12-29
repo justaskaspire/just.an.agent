@@ -139,3 +139,47 @@ export async function generate(env: Env, provider: Provider, model: string, mess
   }
   throw new Error("Unsupported provider");
 }
+
+
+const GROQ_FREE_AUDIO_MODELS = new Set([
+  "whisper-large-v3",
+  "whisper-large-v3-turbo"
+]);
+
+export async function transcribeGroqAudio(env: Env, file: File, model: string) {
+  if (!GROQ_FREE_AUDIO_MODELS.has(model)) throw new Error("Audio transcription model is not on the approved Groq free list.");
+  if (!env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is not configured.");
+  if (file.size < 1 || file.size > 25 * 1024 * 1024) throw new Error("Audio file must be between 1 byte and 25 MB.");
+  const form = new FormData();
+  form.set("file", file, file.name || "audio.webm");
+  form.set("model", model);
+  form.set("response_format", "json");
+  const r = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env.GROQ_API_KEY}` },
+    body: form
+  });
+  const data: any = await r.json();
+  if (!r.ok) throw new Error(`Groq transcription HTTP ${r.status}: ${data.error?.message ?? "request failed"}`);
+  return String(data.text ?? "");
+}
+
+const GROQ_FREE_TTS_MODEL = "canopylabs/orpheus-v1-english";
+const GROQ_TTS_VOICES = new Set(["autumn", "diana", "hannah", "austin", "daniel", "troy"]);
+
+export async function speakWithGroq(env: Env, input: string, voice = "hannah") {
+  if (!env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is not configured.");
+  if (!GROQ_TTS_VOICES.has(voice)) throw new Error("Unsupported Orpheus English voice.");
+  const text = input.trim();
+  if (!text || text.length > 200) throw new Error("Orpheus accepts 1 to 200 characters per request.");
+  const r = await fetch("https://api.groq.com/openai/v1/audio/speech", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env.GROQ_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: GROQ_FREE_TTS_MODEL, input: text, voice, response_format: "wav" })
+  });
+  if (!r.ok) {
+    const data: any = await r.json().catch(() => ({}));
+    throw new Error(`Groq speech HTTP ${r.status}: ${data.error?.message ?? "request failed"}`);
+  }
+  return r.arrayBuffer();
+}
