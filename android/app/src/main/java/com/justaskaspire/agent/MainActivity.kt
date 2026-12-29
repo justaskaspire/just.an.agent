@@ -142,8 +142,15 @@ fun AgentScreen(context: Context) {
 
     suspend fun syncHistory() {
         require(userId.isNotBlank()) { "Account ID is required." }
-        val listing = request("/api/conversations?userId=" + Uri.encode(userId))
-        val rows = listing.optJSONArray("conversations") ?: JSONArray()
+        val rows = JSONArray()
+        var offset = 0
+        while (true) {
+            val listing = request("/api/conversations?userId=" + Uri.encode(userId) + "&limit=200&offset=$offset")
+            val page = listing.optJSONArray("conversations") ?: JSONArray()
+            for (i in 0 until page.length()) rows.put(page.optJSONObject(i))
+            if (page.length() < 200) break
+            offset += page.length()
+        }
         var imported = 0
         var fullImported = 0
         var summariesImported = 0
@@ -157,8 +164,10 @@ fun AgentScreen(context: Context) {
             val hasRemoteMessages = row.optInt("message_count") > 0 && fullImported < 10
             val lines = mutableListOf<ChatLine>()
             if (existing != null) lines.addAll(existing.lines)
-            if (summary.isNotBlank() && lines.none { it.role == "context" }) {
-                lines.add(0, ChatLine("context", "Earlier conversation summary\\n$summary"))
+            if (summary.isNotBlank()) {
+                val contextIndex = lines.indexOfFirst { it.role == "context" }
+                val contextLine = ChatLine("context", "Earlier conversation summary\\n$summary")
+                if (contextIndex >= 0) lines[contextIndex] = contextLine else lines.add(0, contextLine)
             }
             if (hasRemoteMessages) {
                 val result = request("/api/conversations/" + Uri.encode(id) + "/messages?userId=" + Uri.encode(userId))
