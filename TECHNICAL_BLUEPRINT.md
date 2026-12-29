@@ -18,7 +18,7 @@ Provider credentials stay in Worker secrets. Clients never receive provider keys
 
 ## Free-only policy
 1. OpenRouter models qualify when provider metadata reports zero prompt and completion prices, or the ID ends in `:free`.
-2. Cohere, Groq, Cloudflare, and Gemini models require exact IDs in `FREE_MODEL_ALLOWLIST`.
+2. Cohere, Cloudflare, and Gemini models require exact IDs in `FREE_MODEL_ALLOWLIST`. Groq chat models use a fixed free-plan allowlist. Groq speech models are separately restricted to `whisper-large-v3`, `whisper-large-v3-turbo`, and `canopylabs/orpheus-v1-english`.
 3. The backend checks eligibility again before every generation.
 4. There is no paid fallback.
 5. If eligibility cannot be verified, the model is hidden or the request is rejected.
@@ -45,7 +45,7 @@ Android APK ──────┘            │
 - `GET /health`
 - `GET /api/providers`
 - `GET /api/models?provider=<provider>`, authenticated
-- `POST /api/chat`, authenticated
+- `POST /api/chat`, authenticated\n- `POST /api/audio/transcribe`, authenticated multipart upload, Groq Whisper only\n- `POST /api/audio/speech`, authenticated JSON request, Groq Orpheus English WAV response
 - `GET /api/memory?userId=<id>`, authenticated
 - `POST /api/memory`, authenticated
 - `PATCH /api/memory`, authenticated
@@ -62,7 +62,7 @@ Android APK ──────┘            │
 - `/edit <id> | <text>`, edit a memory
 - `/forget <id>`, delete a memory
 - `/history`, browse and resume recent conversations
-- `/new`, create a new conversation
+- `/new`, create a new conversation\n- `/speak <text>`, generate English speech using Orpheus (200 characters maximum)
 
 ## Memory behavior
 - D1 is the source of truth. Memory does not live only in process RAM.
@@ -96,7 +96,7 @@ Pending:
 
 ## Media plan
 - Images: Telegram photo uploads and Android image-picker uploads pass supported image payloads to vision-capable OpenRouter or Gemini models. Media is capped at 8 MB and raw image bytes are not stored in D1.
-- Videos: inspect metadata and sample frames. Send frames to models that accept image input. Add audio transcription only through an eligible free provider.
+- Audio: Groq Whisper Large V3 and Turbo use the transcription endpoint. Orpheus English uses the speech endpoint and returns WAV. Telegram accepts audio/voice uploads up to 25 MB and provides `/speak <text>`; Android exposes model choice, transcription, and playback. Requests use only the fixed Groq Free-plan task model IDs. Provider free-plan quotas apply and there is no paid fallback. Audio is processed in memory and not persisted to D1. Orpheus accepts a maximum of 200 characters per request.\n- Videos: inspect metadata and sample frames. Send frames to models that accept image input.
 - Documents: extract text within strict size and page limits.
 - Never claim a model supports a modality unless its model metadata or explicit provider capability confirms it.
 - Reject oversized media before downloading or processing.
@@ -115,7 +115,7 @@ GitHub Actions runs:
 - Android debug APK build
 - APK artifact upload
 
-No deployment or merge to `main` is performed by CI.
+No deployment is performed by the build workflow. Cloudflare deployment remains a separate manual workflow.
 
 
 ## Conversation synchronization API
