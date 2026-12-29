@@ -242,7 +242,7 @@ fun AgentScreen(context: Context) {
                             busy = true
                             chat.add(ChatLine("you", outgoing.ifBlank {
                                 if (imageUri != null) "[Image attached]" else "[Text document attached]"
-                            })
+                            }))
                             message = ""
                             try {
                                 saveSettings()
