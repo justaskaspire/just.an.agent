@@ -106,19 +106,28 @@ async function telegram(request: Request, env: Env) {
         if (!models.length) {
           await telegramApi(env,"sendMessage",{chat_id:chatId,text:`No verified free models found for ${provider}. Check its API key and free-model allowlist.`});
         } else {
-          const rows=models.slice(0,60).map(m=>[{text:m.name.slice(0,55),callback_data:`model:${provider}:${m.id}`}]);
+          await env.DB.prepare("DELETE FROM model_choices WHERE user_id=?").bind(userId).run();
+          const rows=[];
+          for (const m of models.slice(0,40)) {
+            const token=crypto.randomUUID().replace(/-/g,"").slice(0,10);
+            await env.DB.prepare("INSERT INTO model_choices (token,user_id,provider,model) VALUES (?,?,?,?)")
+              .bind(token,userId,provider,m.id).run();
+            rows.push([{text:m.name.slice(0,55),callback_data:`model:${token}`}]);
+          }
           await telegramApi(env,"sendMessage",{chat_id:chatId,text:`Free models for ${provider}. Select one:`,reply_markup:{inline_keyboard:rows}});
         }
       } catch(e) {
         await telegramApi(env,"sendMessage",{chat_id:chatId,text:`Model lookup failed: ${e instanceof Error?e.message:"unknown error"}`});
       }
     } else if (data.startsWith("model:")) {
-      const parts=data.split(":");
-      const provider=parts[1];
-      const model=parts.slice(2).join(":");
-      if (validProvider(provider) && model) {
-        await saveSettings(env,userId,provider,model);
-        await telegramApi(env,"sendMessage",{chat_id:chatId,text:`Selected model:\nProvider: ${provider}\nModel: ${model}\n\nSend a message to chat.`});
+      const token=data.slice(6);
+      const choice=await env.DB.prepare("SELECT provider,model FROM model_choices WHERE token=? AND user_id=?")
+        .bind(token,userId).first<any>();
+      if (choice && validProvider(choice.provider)) {
+        await saveSettings(env,userId,choice.provider,choice.model);
+        await telegramApi(env,"sendMessage",{chat_id:chatId,text:`Selected model:\nProvider: ${choice.provider}\nModel: ${choice.model}\n\nSend a message to chat.`});
+      } else {
+        await telegramApi(env,"sendMessage",{chat_id:chatId,text:"That model selection expired. Run /models again."});
       }
     }
     return response({ok:true});
