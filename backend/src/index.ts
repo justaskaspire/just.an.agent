@@ -178,6 +178,16 @@ async function telegram(request: Request, env: Env) {
     await send(await deleteMemory(env,userId,text.slice(8).trim())?"Memory deleted.":"Memory not found.");
     return response({ok:true});
   }
+  if (text.startsWith("/edit ")) {
+    const input=text.slice(6);
+    const split=input.indexOf("|");
+    if (split<1) await send("Usage: /edit <memory-id> | <new text>");
+    else {
+      const id=input.slice(0,split).trim(), content=input.slice(split+1).trim();
+      await send(id && content && await updateMemory(env,userId,id,content) ? "Memory updated." : "Memory not found or new text is empty.");
+    }
+    return response({ok:true});
+  }
   if (text==="/new") {
     const id=crypto.randomUUID();
     await env.DB.prepare("INSERT INTO conversations (id,user_id,client) VALUES (?,?,?)").bind(id,userId,"telegram").run();
