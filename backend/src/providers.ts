@@ -14,6 +14,8 @@ const providerKey = (env: Env, provider: Provider): string | undefined => ({
 export async function listModels(env: Env, provider: Provider): Promise<ModelInfo[]> {
   const key = providerKey(env, provider);
   if (!key) return [];
+  let allowlist: string[] = [];
+  try { allowlist = JSON.parse(env.FREE_MODEL_ALLOWLIST ?? "{}")[provider] ?? []; } catch { allowlist = []; }
   let url = "";
   let headers: Record<string, string> = { Authorization: `Bearer ${key}` };
   if (provider === "openrouter") url = "https://openrouter.ai/api/v1/models";
@@ -35,10 +37,10 @@ export async function listModels(env: Env, provider: Provider): Promise<ModelInf
   return rows.map((m: any) => {
     const id = String(m.id ?? m.name ?? "");
     const pricing = m.pricing;
-    const free = provider === "cloudflare" ||
-      (provider === "openrouter" && (pricing?.prompt === "0" || pricing?.prompt === 0) &&
-        (pricing?.completion === "0" || pricing?.completion === 0)) ||
-      (provider === "groq" || provider === "cohere" || provider === "gemini");
+    const openRouterZero = provider === "openrouter" &&
+      (pricing?.prompt === "0" || pricing?.prompt === 0) &&
+      (pricing?.completion === "0" || pricing?.completion === 0);
+    const free = openRouterZero || id.endsWith(":free") || allowlist.includes(id);
     return {
       id,
       name: String(m.name ?? m.displayName ?? id),
