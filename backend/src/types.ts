@@ -3,6 +3,7 @@ export interface Env {
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
   APP_AUTH_SECRET?: string;
+  OWNER_TELEGRAM_ID?: string;
   OPENROUTER_API_KEY?: string;
   COHERE_API_KEY?: string;
   GROQ_API_KEY?: string;
